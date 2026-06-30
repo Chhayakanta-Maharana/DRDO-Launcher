@@ -1,0 +1,1 @@
+Timestamp,RawBytes,IsValid,Error,Time_Inst (s),Direction (deg),Speed (m/s),Dry_Bulb_Temp (°C),Wet_Bulb_Temp (°C),Relative_Humidity (%),Pressure_IMU (hPa),Pressure_hPa (hPa),Solar_Radiation (W/m²),Rainfall (mm)

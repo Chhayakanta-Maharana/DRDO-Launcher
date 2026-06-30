@@ -1,0 +1,95 @@
+{
+  "syncHeader": "AA55",
+  "checksumType": "checksum8",
+  "byteOrder": "little",
+  "parameters": [
+    {
+      "name": "Time_Inst",
+      "dataType": "uint32",
+      "unit": "s",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
+      "name": "Direction",
+      "dataType": "uint16",
+      "unit": "deg",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
+      "name": "Speed",
+      "dataType": "float32",
+      "unit": "m/s",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
+      "name": "Dry_Bulb_Temp",
+      "dataType": "float32",
+      "unit": "°C",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
+      "name": "Wet_Bulb_Temp",
+      "dataType": "float32",
+      "unit": "°C",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
+      "name": "Relative_Humidity",
+      "dataType": "float32",
+      "unit": "%",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
+      "name": "Pressure_IMU",
+      "dataType": "float32",
+      "unit": "hPa",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
+      "name": "Pressure_hPa",
+      "dataType": "float32",
+      "unit": "hPa",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
+      "name": "Solar_Radiation",
+      "dataType": "float32",
+      "unit": "W/m²",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
+      "name": "Rainfall",
+      "dataType": "float32",
+      "unit": "mm",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    }
+  ],
+  "connection": {
+    "type": "tcp",
+    "serialPort": "COM3",
+    "serialBaud": 9600,
+    "networkHost": "127.0.0.1",
+    "networkPort": 8080,
+    "filePath": "telemetry_input.bin"
+  }
+}
