@@ -940,12 +940,36 @@ export default function Home() {
     addConsoleLog("Frontend simulation stopped", "info");
   };
 
+  const getBackendUrls = () => {
+    const host = typeof window !== "undefined" ? window.location.hostname : "localhost";
+    const isLocal = host === "localhost" || host === "127.0.0.1" || host === "::1" || host.startsWith("192.168.") || host.startsWith("10.");
+    
+    if (process.env.NEXT_PUBLIC_BACKEND_URL) {
+      const base = process.env.NEXT_PUBLIC_BACKEND_URL.replace(/\/$/, "");
+      return {
+        http: base,
+        ws: base.replace(/^http/, "ws") + "/ws"
+      };
+    }
+    
+    if (isLocal) {
+      return {
+        http: `http://${host}:5000`,
+        ws: `ws://${host}:5000/ws`
+      };
+    }
+    return {
+      http: "https://drdo-uass.onrender.com",
+      ws: "wss://drdo-uass.onrender.com/ws"
+    };
+  };
+
   const connectWebSocket = () => {
     if (wsRef.current) {
       wsRef.current.close();
     }
 
-    const wsUrl = `ws://${window.location.hostname}:5000/ws`;
+    const { ws: wsUrl } = getBackendUrls();
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
@@ -984,8 +1008,8 @@ export default function Home() {
   };
 
   const getApiUrl = (path) => {
-    const host = typeof window !== "undefined" ? window.location.hostname : "localhost";
-    return `http://${host}:5000${path}`;
+    const { http: baseUrl } = getBackendUrls();
+    return `${baseUrl}${path}`;
   };
 
   const fetchConfig = async () => {
