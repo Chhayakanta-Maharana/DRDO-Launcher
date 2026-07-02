@@ -62,7 +62,6 @@ func NewServer(cm *ConfigManager) *Server {
 
 func (s *Server) StartTelemetry(cfg AppConfig) error {
 	s.sourceMu.Lock()
-	defer s.sourceMu.Unlock()
 
 	if s.isCapturing {
 		s.stopTelemetryUnlocked()
@@ -86,6 +85,7 @@ func (s *Server) StartTelemetry(cfg AppConfig) error {
 	case "serial":
 		s.source = NewSerialSource(cfg, cfg.Connection.SerialPort, cfg.Connection.SerialBaud)
 	default:
+		s.sourceMu.Unlock()
 		return fmt.Errorf("unknown connection type: %s", cfg.Connection.Type)
 	}
 
@@ -134,14 +134,15 @@ func (s *Server) StartTelemetry(cfg AppConfig) error {
 		}
 	}()
 
+	s.sourceMu.Unlock()
 	s.broadcastStatus()
 	return nil
 }
 
 func (s *Server) StopTelemetry() {
 	s.sourceMu.Lock()
-	defer s.sourceMu.Unlock()
 	s.stopTelemetryUnlocked()
+	s.sourceMu.Unlock()
 	s.broadcastStatus()
 }
 

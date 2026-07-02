@@ -85,10 +85,10 @@
     }
   ],
   "connection": {
-    "type": "tcp",
+    "type": "udp",
     "serialPort": "COM3",
     "serialBaud": 9600,
-    "networkHost": "127.0.0.1",
+    "networkHost": "0.0.0.0",
     "networkPort": 8080,
     "filePath": "telemetry_input.bin"
   }

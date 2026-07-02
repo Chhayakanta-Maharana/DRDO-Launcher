@@ -1,0 +1,2 @@
+Timestamp,RawBytes,IsValid,Error,Time_Inst (s),Direction (deg),Speed (m/s),Dry_Bulb_Temp (°C),Wet_Bulb_Temp (°C),Relative_Humidity (%),Pressure_IMU (hPa),Pressure_hPa (hPa),Solar_Radiation (W/m²),Rainfall (mm)
+2026-07-02T09:35:59.194+05:30,aa5501000000b200be0eb34071bde34171bdcf4174b386425a317d447d277d446aacfd4300000000f7,true,,1.0000,178.0000,5.5955,28.4675,25.9675,67.3505,1012.7711,1012.6170,507.3470,0.0000

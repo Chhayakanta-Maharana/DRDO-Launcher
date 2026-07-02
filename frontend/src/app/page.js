@@ -567,6 +567,8 @@ export default function Home() {
 
   // Live telemetry data stream state
   const [latestPacket, setLatestPacket] = useState(null);
+  const [isDataRxActive, setIsDataRxActive] = useState(false);
+  const lastPacketTimeRef = useRef(0);
   const [flashingCards, setFlashingCards] = useState({});
   const [paramStats, setParamStats] = useState({}); // Stores { min, max } for parameters
   const [consoleLogs, setConsoleLogs] = useState([]);
@@ -581,6 +583,17 @@ export default function Home() {
   const chartIsPausedRef = useRef(false);
   const [chartIsPaused, setChartIsPaused] = useState(false);
   const wsRef = useRef(null);
+
+  const configRef = useRef(config);
+  const selectedPlotParamsRef = useRef(selectedPlotParams);
+
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
+  useEffect(() => {
+    selectedPlotParamsRef.current = selectedPlotParams;
+  }, [selectedPlotParams]);
 
   // Manual hex inject input
   const [manualHex, setManualHex] = useState("AA550000000100B441A3333341E0000041F0000042480000447C0000447C000043F00000000000006A");
@@ -642,8 +655,9 @@ export default function Home() {
 
   // Helper to assign a color index based on parameter position
   const getParamColor = (paramName) => {
-    if (!config || !config.parameters) return CHART_COLORS[0];
-    const idx = config.parameters.findIndex(p => p.name === paramName);
+    const cfg = configRef.current;
+    if (!cfg || !cfg.parameters) return CHART_COLORS[0];
+    const idx = cfg.parameters.findIndex(p => p.name === paramName);
     if (idx === -1) return CHART_COLORS[0];
     return CHART_COLORS[idx % CHART_COLORS.length];
   };
@@ -766,6 +780,23 @@ export default function Home() {
     };
   }, []);
 
+  // Monitor telemetry link data stream activity/timeouts
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (status.isCapturing && lastPacketTimeRef.current > 0) {
+        const elapsed = Date.now() - lastPacketTimeRef.current;
+        if (elapsed > 2500) {
+          setIsDataRxActive(false);
+        } else {
+          setIsDataRxActive(true);
+        }
+      } else {
+        setIsDataRxActive(false);
+      }
+    }, 500);
+    return () => clearInterval(interval);
+  }, [status.isCapturing]);
+
   // Sync status ref
   useEffect(() => {
     statusRef.current = status;
@@ -790,14 +821,17 @@ export default function Home() {
   }, []);
 
   const handleIncomingPacket = (packet) => {
-    setLatestPacket(prev => {
-      if (packet.isValid && prev && prev.isValid) {
-        prevValuesRef.current = { ...prev.values };
-      }
-      return packet;
-    });
-
     if (packet.isValid) {
+      lastPacketTimeRef.current = Date.now();
+      setIsDataRxActive(true);
+
+      setLatestPacket(prev => {
+        if (prev && prev.isValid) {
+          prevValuesRef.current = { ...prev.values };
+        }
+        return packet;
+      });
+
       const flashes = {};
       Object.keys(packet.values).forEach(k => {
         flashes[k] = true;
@@ -949,9 +983,14 @@ export default function Home() {
     };
   };
 
+  const getApiUrl = (path) => {
+    const host = typeof window !== "undefined" ? window.location.hostname : "localhost";
+    return `http://${host}:5000${path}`;
+  };
+
   const fetchConfig = async () => {
     try {
-      const res = await fetch("http://localhost:5000/api/config");
+      const res = await fetch(getApiUrl("/api/config"));
       const data = await res.json();
       setConfig(data);
       setLocalConfig(data);
@@ -971,7 +1010,7 @@ export default function Home() {
   const fetchPorts = async () => {
     setIsRefreshingPorts(true);
     try {
-      const res = await fetch("http://localhost:5000/api/ports");
+      const res = await fetch(getApiUrl("/api/ports"));
       const data = await res.json();
       setAvailablePorts(data);
     } catch (e) {
@@ -992,24 +1031,33 @@ export default function Home() {
   // REST controls
   const handleStartCapture = async () => {
     try {
-      const res = await fetch("http://localhost:5000/api/control", {
+      const res = await fetch(getApiUrl("/api/control"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "start" })
       });
       const data = await res.json();
       if (!res.ok) {
-        addConsoleLog(`Start Ingestion Failed: ${data.error}. Starting Frontend Simulation...`, "warn");
-        startFrontendSimulation();
+        addConsoleLog(`Start Ingestion Failed: ${data.error}`, "error");
+        if (config?.connection?.type === "simulator") {
+          addConsoleLog("Starting Frontend Simulation fallback...", "warn");
+          startFrontendSimulation();
+        }
       } else {
         addConsoleLog("Started telemetry data acquisition", "success");
         dataHistoryRef.current = [];
+        setLatestPacket(null);
+        lastPacketTimeRef.current = 0;
+        setIsDataRxActive(false);
         setParamStats({});
         drawChart();
       }
     } catch (e) {
-      addConsoleLog("Telemetry server offline. Starting Frontend Simulation mode...", "warn");
-      startFrontendSimulation();
+      addConsoleLog("Telemetry server offline. Cannot start capture.", "error");
+      if (config?.connection?.type === "simulator") {
+        addConsoleLog("Starting Frontend Simulation fallback...", "warn");
+        startFrontendSimulation();
+      }
     }
   };
 
@@ -1018,7 +1066,7 @@ export default function Home() {
       stopFrontendSimulation();
     } else {
       try {
-        await fetch("http://localhost:5000/api/control", {
+        await fetch(getApiUrl("/api/control"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "stop" })
@@ -1035,7 +1083,7 @@ export default function Home() {
     setConfig(newConfig);
     setLocalConfig(newConfig);
     try {
-      const res = await fetch("http://localhost:5000/api/config", {
+      const res = await fetch(getApiUrl("/api/config"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(newConfig)
@@ -1885,8 +1933,8 @@ export default function Home() {
     }
 
     // Identify active parameters to plot
-    const activeParams = config.parameters.filter(p =>
-      (p.mode === "both" || p.mode === "plot") && selectedPlotParams[p.name]
+    const activeParams = configRef.current.parameters.filter(p =>
+      (p.mode === "both" || p.mode === "plot") && selectedPlotParamsRef.current[p.name]
     );
 
     if (activeParams.length === 0) {
@@ -2417,18 +2465,18 @@ export default function Home() {
             display: "flex",
             alignItems: "center",
             gap: "6px",
-            background: status.isCapturing ? "rgba(34, 197, 94, 0.08)" : "rgba(239, 68, 68, 0.08)",
+            background: status.isCapturing ? (isDataRxActive ? "rgba(34, 197, 94, 0.08)" : "rgba(249, 115, 22, 0.08)") : "rgba(239, 68, 68, 0.08)",
             padding: "4px 12px",
             borderRadius: "12px",
-            border: status.isCapturing ? "1px solid rgba(34, 197, 94, 0.2)" : "1px solid rgba(239, 68, 68, 0.2)"
+            border: status.isCapturing ? (isDataRxActive ? "1px solid rgba(34, 197, 94, 0.2)" : "1px solid rgba(249, 115, 22, 0.2)") : "1px solid rgba(239, 68, 68, 0.2)"
           }}>
-            <span className={`led-indicator ${status.isCapturing ? 'led-green' : 'led-red'}`} style={{ width: "6px", height: "6px" }} />
+            <span className={`led-indicator ${status.isCapturing ? (isDataRxActive ? 'led-green' : 'led-orange') : 'led-red'}`} style={{ width: "6px", height: "6px" }} />
             <span style={{
               fontSize: "0.68rem",
               fontWeight: "700",
-              color: status.isCapturing ? "var(--accent-green)" : "var(--accent-red)"
+              color: status.isCapturing ? (isDataRxActive ? "var(--accent-green)" : "var(--accent-orange)") : "var(--accent-red)"
             }}>
-              {status.isCapturing ? "CONNECTED" : "DISCONNECTED"}
+              {status.isCapturing ? (isDataRxActive ? "CONNECTED - LIVE" : "CONNECTED - NO DATA") : "DISCONNECTED"}
             </span>
           </div>
         </div>
@@ -2535,8 +2583,8 @@ export default function Home() {
             <div style={{ paddingBottom: "16px", marginBottom: "16px", borderBottom: "1px solid rgba(255, 255, 255, 0.05)" }}>
               <span style={{ fontSize: "0.6rem", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em", display: "block" }}>MISSION CONTROL</span>
               <h1 style={{ fontSize: "1.1rem", fontWeight: "800", color: "var(--accent-cyan)", margin: "4px 0" }}>UASS Control</h1>
-              <span style={{ fontSize: "0.65rem", color: status.isCapturing ? "var(--accent-green)" : "var(--accent-orange)", fontWeight: "600" }}>
-                {status.isCapturing ? "● RECEIVING LIVE DATA" : "● MISSION READY"}
+              <span style={{ fontSize: "0.65rem", color: status.isCapturing ? (isDataRxActive ? "var(--accent-green)" : "var(--accent-orange)") : "var(--text-muted)", fontWeight: "600" }}>
+                {status.isCapturing ? (isDataRxActive ? "● RECEIVING LIVE DATA" : "● LINK INACTIVE (NO DATA)") : "● MISSION READY"}
               </span>
             </div>
 
@@ -2563,10 +2611,10 @@ export default function Home() {
           <div className="signal-strength-container">
             <div className="signal-strength-title">SIGNAL STRENGTH</div>
             <div className="signal-bars">
-              <div className={`signal-bar ${status.isCapturing ? 'active' : ''}`} style={{ height: "4px" }} />
-              <div className={`signal-bar ${status.isCapturing ? 'active' : ''}`} style={{ height: "7px" }} />
-              <div className={`signal-bar ${status.isCapturing ? 'active' : ''}`} style={{ height: "10px" }} />
-              <div className={`signal-bar ${status.isCapturing ? 'active' : ''}`} style={{ height: "13px" }} />
+              <div className={`signal-bar ${status.isCapturing && isDataRxActive ? 'active' : ''}`} style={{ height: "4px" }} />
+              <div className={`signal-bar ${status.isCapturing && isDataRxActive ? 'active' : ''}`} style={{ height: "7px" }} />
+              <div className={`signal-bar ${status.isCapturing && isDataRxActive ? 'active' : ''}`} style={{ height: "10px" }} />
+              <div className={`signal-bar ${status.isCapturing && isDataRxActive ? 'active' : ''}`} style={{ height: "13px" }} />
               <div className={`signal-bar`} style={{ height: "16px" }} />
             </div>
           </div>
@@ -2658,7 +2706,9 @@ export default function Home() {
                               height: "90px",
                               padding: "10px 12px",
                               background: "rgba(18, 24, 38, 0.45)",
-                              borderLeft: `2px solid ${color.hex}`
+                              borderLeft: `2px solid ${color.hex}`,
+                              opacity: (status.isCapturing && !isDataRxActive) ? 0.5 : 1,
+                              transition: "opacity 0.3s ease"
                             }}
                           >
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -2672,7 +2722,9 @@ export default function Home() {
                               <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>{param.unit}</span>
                             </div>
                             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.6rem", color: "var(--text-muted)" }}>
-                              <span style={{ color: trend.color }}>{trend.text}</span>
+                              <span style={{ color: (status.isCapturing && !isDataRxActive) ? "var(--accent-orange)" : trend.color }}>
+                                {(status.isCapturing && !isDataRxActive) ? "[STALE]" : trend.text}
+                              </span>
                             </div>
                           </div>
                         );
@@ -4207,12 +4259,12 @@ export default function Home() {
       <footer className="footer-status-bar">
         <div className="footer-status-left">
           <div className="footer-status-indicator">
-            <span className={`led-indicator ${status.isCapturing ? 'led-green' : 'led-red'}`} style={{ width: "6px", height: "6px" }} />
-            <span style={{ color: status.isCapturing ? "var(--accent-green)" : "var(--accent-red)" }}>
-              {status.isCapturing ? "RECEIVING LIVE DATA" : "STANDBY"}
+            <span className={`led-indicator ${status.isCapturing ? (isDataRxActive ? 'led-green' : 'led-orange') : 'led-red'}`} style={{ width: "6px", height: "6px" }} />
+            <span style={{ color: status.isCapturing ? (isDataRxActive ? "var(--accent-green)" : "var(--accent-orange)") : "var(--accent-red)" }}>
+              {status.isCapturing ? (isDataRxActive ? "RECEIVING LIVE DATA" : "STREAM INACTIVE (NO DATA)") : "STANDBY"}
             </span>
           </div>
-          <div>FRAME RATE: {status.isCapturing ? "30 FPS" : "0 FPS"}</div>
+          <div>FRAME RATE: {status.isCapturing && isDataRxActive ? "30 FPS" : "0 FPS"}</div>
           <div>PKT SIZE: {frameBytesInfo.total}B</div>
         </div>
 
