@@ -24,10 +24,18 @@ const CHART_COLORS = [
 ];
 
 // High-tech Radar Sweep widget showing balloon coordinates drift
-function RadarWidget({ latestPacket }) {
+function RadarWidget({ latestPacket, size = 500 }) {
   const canvasRef = useRef(null);
   const pointsRef = useRef([]);
-  const positionRef = useRef({ x: 75, y: 75 });
+  const positionRef = useRef({ x: size / 2, y: size / 2 });
+  const displacementRef = useRef({ x: 0, y: 0 });
+
+  // Update positionRef and clean cache if size changes
+  useEffect(() => {
+    positionRef.current = { x: size / 2, y: size / 2 };
+    displacementRef.current = { x: 0, y: 0 };
+    pointsRef.current = [];
+  }, [size]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -38,58 +46,103 @@ function RadarWidget({ latestPacket }) {
     let animationId;
     let angle = 0;
 
-    const draw = () => {
-      ctx.clearRect(0, 0, 150, 150);
+    const center = size / 2;
+    const maxRadius = center - 25; // padding for direction text
 
-      // Draw background sweep circles
+    const draw = () => {
+      ctx.clearRect(0, 0, size, size);
+
+      // Draw background sweep circles (concentric rings)
       ctx.strokeStyle = "rgba(6, 182, 212, 0.12)";
       ctx.lineWidth = 1;
 
       // Draw concentric rings
-      ctx.beginPath(); ctx.arc(75, 75, 70, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(75, 75, 45, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(75, 75, 20, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(center, center, maxRadius, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(center, center, maxRadius * 0.66, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(center, center, maxRadius * 0.33, 0, Math.PI * 2); ctx.stroke();
 
       // Draw axis lines
-      ctx.beginPath(); ctx.moveTo(75, 5); ctx.lineTo(75, 145); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(5, 75); ctx.lineTo(145, 75); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(center, center - maxRadius - 10); ctx.lineTo(center, center + maxRadius + 10); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(center - maxRadius - 10, center); ctx.lineTo(center + maxRadius + 10, center); ctx.stroke();
+
+      // Draw cardinal direction letters (N, E, S, W)
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 14px 'Inter', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("N", center, center - maxRadius - 15);
+      ctx.fillText("S", center, center + maxRadius + 15);
+      ctx.fillText("E", center + maxRadius + 15, center);
+      ctx.fillText("W", center - maxRadius - 15, center);
+
+      // Draw degree ticks and labels around the circle (30-degree increments)
+      ctx.strokeStyle = "rgba(6, 182, 212, 0.25)";
+      ctx.font = "10px 'Inter', sans-serif";
+      ctx.fillStyle = "rgba(6, 182, 212, 0.65)";
+      
+      for (let deg = 30; deg < 360; deg += 30) {
+        if (deg % 90 === 0) continue; // skip cardinal directions
+        const angleRad = (deg - 90) * Math.PI / 180;
+        
+        // Tick mark
+        const x1 = center + Math.cos(angleRad) * (maxRadius - 6);
+        const y1 = center + Math.sin(angleRad) * (maxRadius - 6);
+        const x2 = center + Math.cos(angleRad) * maxRadius;
+        const y2 = center + Math.sin(angleRad) * maxRadius;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // Degree label
+        const xText = center + Math.cos(angleRad) * (maxRadius - 18);
+        const yText = center + Math.sin(angleRad) * (maxRadius - 18);
+        ctx.fillText(deg + "°", xText, yText);
+      }
 
       // Draw rotating radar sweep line
-      ctx.strokeStyle = "rgba(6, 182, 212, 0.35)";
+      ctx.strokeStyle = "rgba(6, 182, 212, 0.2)";
       ctx.beginPath();
-      ctx.moveTo(75, 75);
-      ctx.lineTo(75 + Math.cos(angle) * 70, 75 + Math.sin(angle) * 70);
+      ctx.moveTo(center, center);
+      ctx.lineTo(center + Math.cos(angle) * maxRadius, center + Math.sin(angle) * maxRadius);
       ctx.stroke();
 
       // Accumulate tracking points if live data is flowing
       if (latestPacket && latestPacket.isValid) {
-        const speed = latestPacket.values["Speed"] || 5;
-        const dir = latestPacket.values["Direction"] || 0;
+        const speed = findParamValue(latestPacket.values, ["Speed", "WindSpeed", "ws", "vel"]) || 0;
+        const dir = findParamValue(latestPacket.values, ["Direction", "WindDir", "wd", "dir"]) || 0;
 
         // Accumulate drift step based on wind speed and direction
         const rad = (dir - 90) * Math.PI / 180;
-        positionRef.current.x += Math.cos(rad) * (speed * 0.015);
-        positionRef.current.y += Math.sin(rad) * (speed * 0.015);
+        displacementRef.current.x += Math.cos(rad) * speed;
+        displacementRef.current.y += Math.sin(rad) * speed;
 
-        // Wrap/bound position to remain on radar screen
-        const dx = positionRef.current.x - 75;
-        const dy = positionRef.current.y - 75;
+        // Max radius represents a displacement of 500 meters
+        const maxDisplacementMeters = 500;
+        const scaleFactor = maxRadius / maxDisplacementMeters;
+
+        positionRef.current.x = center + displacementRef.current.x * scaleFactor;
+        positionRef.current.y = center + displacementRef.current.y * scaleFactor;
+
+        // Wrap/bound position to remain on radar screen visually
+        const dx = positionRef.current.x - center;
+        const dy = positionRef.current.y - center;
         const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist > 68) {
-          positionRef.current.x = 75 + (dx / dist) * 68;
-          positionRef.current.y = 75 + (dy / dist) * 68;
+        if (dist > maxRadius) {
+          positionRef.current.x = center + (dx / dist) * maxRadius;
+          positionRef.current.y = center + (dy / dist) * maxRadius;
         }
 
-        // Record path trail (limit to 25 steps)
+        // Record path trail (limit to 100 steps for continuous line)
         const lastPoint = pointsRef.current[pointsRef.current.length - 1];
-        if (!lastPoint || Math.abs(lastPoint.x - positionRef.current.x) > 0.5 || Math.abs(lastPoint.y - positionRef.current.y) > 0.5) {
+        if (!lastPoint || Math.abs(lastPoint.x - positionRef.current.x) > 0.3 || Math.abs(lastPoint.y - positionRef.current.y) > 0.3) {
           pointsRef.current.push({ x: positionRef.current.x, y: positionRef.current.y });
-          if (pointsRef.current.length > 25) pointsRef.current.shift();
+          if (pointsRef.current.length > 100) pointsRef.current.shift();
         }
 
-        // Render drift history trail
-        ctx.strokeStyle = "rgba(6, 182, 212, 0.4)";
-        ctx.lineWidth = 1.5;
+        // Render drift history trail (thick cyan line)
+        ctx.strokeStyle = "rgba(6, 182, 212, 0.85)";
+        ctx.lineWidth = 3.0;
         ctx.beginPath();
         pointsRef.current.forEach((p, idx) => {
           if (idx === 0) ctx.moveTo(p.x, p.y);
@@ -97,49 +150,97 @@ function RadarWidget({ latestPacket }) {
         });
         ctx.stroke();
 
-        // Render target indicator blinking dot
+        // Render target indicator glowing orange dot
         ctx.beginPath();
-        ctx.arc(positionRef.current.x, positionRef.current.y, 4, 0, Math.PI * 2);
-        ctx.fillStyle = "var(--accent-cyan)";
+        ctx.arc(positionRef.current.x, positionRef.current.y, 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = "#f59e0b"; // Orange color
         ctx.fill();
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2.0;
         ctx.stroke();
+
+        // Draw HUD details on the canvas corners (very high-tech)
+        ctx.fillStyle = "rgba(6, 182, 212, 0.9)";
+        ctx.font = "bold 11px 'Courier New', monospace";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+
+        // Top Left HUD: Displacement info
+        const totalDisplacement = Math.sqrt(displacementRef.current.x**2 + displacementRef.current.y**2);
+        ctx.fillText(`RANGE: ${totalDisplacement.toFixed(1)} M`, 15, 15);
+        ctx.fillText(`E/W DRIFT: ${displacementRef.current.x.toFixed(1)} M`, 15, 30);
+        ctx.fillText(`N/S DRIFT: ${(-displacementRef.current.y).toFixed(1)} M`, 15, 45);
+
+        // Top Right HUD: Wind Vector info
+        ctx.textAlign = "right";
+        ctx.fillText(`WIND: ${speed.toFixed(1)} M/S`, size - 15, 15);
+        ctx.fillText(`DIR: ${dir.toFixed(0)}°`, size - 15, 30);
+        ctx.fillText(`SCALE: 500M FULL`, size - 15, 45);
+
+        // Bottom Left HUD: Status indicators
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        ctx.fillStyle = "var(--accent-green)";
+        ctx.fillText("LNK STB: ACTIVE", 15, size - 30);
+        ctx.fillText("GPS TRK: LOCKED", 15, size - 15);
+
+        // Bottom Right HUD: Time information
+        ctx.textAlign = "right";
+        ctx.fillStyle = "rgba(6, 182, 212, 0.9)";
+        const timeVal = findParamValue(latestPacket.values, ["Time_Inst", "time", "t"]) || 0;
+        const timeStr = `${Math.floor(timeVal / 3600).toString().padStart(2, '0')}:${Math.floor((timeVal % 3600) / 60).toString().padStart(2, '0')}:${(timeVal % 60).toString().padStart(2, '0')}`;
+        ctx.fillText(`UTC: ${timeStr}`, size - 15, size - 30);
+        ctx.fillText(`SCALE HEIGHT: 5.5KM`, size - 15, size - 15);
+
       } else {
         // Draw static center dot
         ctx.beginPath();
-        ctx.arc(75, 75, 3, 0, Math.PI * 2);
+        ctx.arc(center, center, 4, 0, Math.PI * 2);
         ctx.fillStyle = "#475569";
         ctx.fill();
+        
+        // Draw HUD details on the canvas corners (Standby mode)
+        ctx.fillStyle = "rgba(100, 116, 139, 0.8)";
+        ctx.font = "bold 11px 'Courier New', monospace";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("RANGE: --- M", 15, 15);
+        ctx.fillText("E/W DRIFT: --- M", 15, 30);
+        ctx.fillText("N/S DRIFT: --- M", 15, 45);
+
+        ctx.textAlign = "right";
+        ctx.fillText("WIND: --- M/S", size - 15, 15);
+        ctx.fillText("DIR: ---°", size - 15, 30);
+        ctx.fillText("SCALE: 500M FULL", size - 15, 45);
+
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        ctx.fillStyle = "rgba(239, 68, 68, 0.8)"; // red
+        ctx.fillText("LNK STB: OFFLINE", 15, size - 30);
+        ctx.fillText("GPS TRK: STANDBY", 15, size - 15);
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = "rgba(100, 116, 139, 0.8)";
+        ctx.fillText("UTC: --:--:--", size - 15, size - 30);
+        ctx.fillText("SCALE HEIGHT: 5.5KM", size - 15, size - 15);
+
         // Clear history points
         pointsRef.current = [];
-        positionRef.current = { x: 75, y: 75 };
+        positionRef.current = { x: center, y: center };
+        displacementRef.current = { x: 0, y: 0 };
       }
 
-      angle += 0.035;
+      angle += 0.015;
       animationId = requestAnimationFrame(draw);
     };
 
     draw();
     return () => cancelAnimationFrame(animationId);
-  }, [latestPacket]);
+  }, [latestPacket, size]);
 
   return (
-    <div style={{ position: "relative", width: "150px", height: "150px" }}>
-      <canvas ref={canvasRef} width="150" height="150" style={{ width: "150px", height: "150px", display: "block" }} />
-      <span style={{
-        position: "absolute",
-        fontSize: "0.6rem",
-        fontFamily: "var(--font-mono)",
-        color: "var(--accent-cyan)",
-        bottom: "-4px",
-        left: "50%",
-        transform: "translateX(-50%)",
-        background: "rgba(7, 10, 19, 0.7)",
-        padding: "1px 4px",
-        borderRadius: "3px"
-      }}>
-        RADAR TRK
-      </span>
+    <div style={{ position: "relative", width: `${size}px`, height: `${size}px` }}>
+      <canvas ref={canvasRef} width={size} height={size} style={{ width: `${size}px`, height: `${size}px`, display: "block" }} />
     </div>
   );
 }
@@ -176,16 +277,28 @@ function CompassWidget({ direction }) {
 // Map parameters to beautiful icons
 const getParamIcon = (name) => {
   const n = name.toLowerCase();
-  if (n.includes("time")) return <Clock size={15} />;
-  if (n.includes("direction")) return <Compass size={15} />;
-  if (n.includes("speed")) return <Wind size={15} />;
-  if (n.includes("dry")) return <Thermometer size={15} />;
-  if (n.includes("wet")) return <Droplets size={15} />;
-  if (n.includes("humidity") || n.includes("relative")) return <Percent size={15} />;
-  if (n.includes("pressure")) return <Gauge size={15} />;
-  if (n.includes("radiation") || n.includes("solar")) return <Sun size={15} />;
+  if (n.includes("time") || n === "t") return <Clock size={15} />;
+  if (n.includes("direction") || n.includes("dir") || n.includes("wd")) return <Compass size={15} />;
+  if (n.includes("speed") || n.includes("ws") || n.includes("vel")) return <Wind size={15} />;
+  if (n.includes("dry") || n.includes("temp") || n.includes("temperature")) return <Thermometer size={15} />;
+  if (n.includes("wet") || n.includes("dew")) return <Droplets size={15} />;
+  if (n.includes("humidity") || n.includes("relative") || n.includes("rh")) return <Percent size={15} />;
+  if (n.includes("pressure") || n === "p" || n.includes("hpa")) return <Gauge size={15} />;
+  if (n.includes("radiation") || n.includes("solar") || n.includes("sol")) return <Sun size={15} />;
   if (n.includes("rain")) return <CloudRain size={15} />;
   return <Sliders size={15} />;
+};
+
+// Robust parameter value finder matching name variations
+const findParamValue = (values, possibleNames) => {
+  if (!values) return null;
+  for (const name of possibleNames) {
+    const foundKey = Object.keys(values).find(
+      k => k.toLowerCase() === name.toLowerCase() || k.toLowerCase().includes(name.toLowerCase())
+    );
+    if (foundKey !== undefined) return values[foundKey];
+  }
+  return null;
 };
 
 // Construct a dummy raw hex string representing these floats/uints
@@ -228,7 +341,6 @@ const generateDummyHex = (values) => {
   hex += float32ToHex(values["Pressure_IMU"] || 0);
   hex += float32ToHex(values["Pressure_hPa"] || 0);
   hex += float32ToHex(values["Solar_Radiation"] || 0);
-  hex += float32ToHex(values["Rainfall"] || 0);
 
   let sum = 0;
   for (let i = 0; i < hex.length; i += 2) {
@@ -472,15 +584,26 @@ export default function Home() {
   // Navigation
   const [activeTab, setActiveTab] = useState("dashboard");
 
-  // Sidebar nav items definitions
-  const sidebarNavItems = [
+  // Grouped Navigation Items
+  const controlNavItems = [
     { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={16} /> },
     { id: "live_telemetry", label: "Live Telemetry", icon: <Activity size={16} /> },
     { id: "frame_editor", label: "Frame Editor", icon: <SlidersHorizontal size={16} /> },
     { id: "packet_inspector", label: "Packet Inspector", icon: <Terminal size={16} /> },
     { id: "data_logger", label: "Data Logger", icon: <Database size={16} /> },
-    { id: "replay_session", label: "Replay Session", icon: <History size={16} /> },
-    { id: "graph_analytics", label: "Graph Analytics", icon: <BarChart2 size={16} /> },
+    { id: "replay_session", label: "Replay Session", icon: <History size={16} /> }
+  ];
+
+  const visualNavItems = [
+    { id: "gps_table", label: "Sensor/GPS Table", icon: <Database size={16} /> },
+    { id: "profile_table", label: "Profile Table", icon: <SlidersHorizontal size={16} /> },
+    { id: "ascent_summary", label: "Ascent Summary", icon: <Cpu size={16} /> },
+    { id: "weather_message", label: "Weather Message", icon: <FileText size={16} /> },
+    { id: "realtime_analysis", label: "Real-time Graphs", icon: <Activity size={16} /> },
+    { id: "radar_tracking", label: "Drift Radar", icon: <Compass size={16} /> }
+  ];
+
+  const systemNavItems = [
     { id: "export", label: "Export", icon: <Download size={16} /> },
     { id: "settings", label: "Settings", icon: <Settings size={16} /> }
   ];
@@ -532,8 +655,7 @@ export default function Home() {
       { name: "Relative_Humidity", dataType: "float32", unit: "%", scale: 1, offset: 0, mode: "both" },
       { name: "Pressure_IMU", dataType: "float32", unit: "hPa", scale: 1, offset: 0, mode: "both" },
       { name: "Pressure_hPa", dataType: "float32", unit: "hPa", scale: 1, offset: 0, mode: "both" },
-      { name: "Solar_Radiation", dataType: "float32", unit: "W/m²", scale: 1, offset: 0, mode: "both" },
-      { name: "Rainfall", dataType: "float32", unit: "mm", scale: 1, offset: 0, mode: "both" }
+      { name: "Solar_Radiation", dataType: "float32", unit: "W/m²", scale: 1, offset: 0, mode: "both" }
     ],
     connection: {
       type: "simulator",
@@ -549,12 +671,12 @@ export default function Home() {
   const [visibleTelemetryParams, setVisibleTelemetryParams] = useState({
     Time_Inst: true, Direction: true, Speed: true, Dry_Bulb_Temp: true,
     Wet_Bulb_Temp: true, Relative_Humidity: true, Pressure_IMU: true,
-    Pressure_hPa: true, Solar_Radiation: true, Rainfall: true
+    Pressure_hPa: true, Solar_Radiation: true
   });
   const [loggerColumns, setLoggerColumns] = useState({
     Time_Inst: true, Direction: true, Speed: true, Dry_Bulb_Temp: true,
     Wet_Bulb_Temp: true, Relative_Humidity: true, Pressure_IMU: true,
-    Pressure_hPa: true, Solar_Radiation: true, Rainfall: true
+    Pressure_hPa: true, Solar_Radiation: true
   });
   const [selectedInspectPacketIdx, setSelectedInspectPacketIdx] = useState(0);
   const [selectedReplayParam, setSelectedReplayParam] = useState("Dry_Bulb_Temp");
@@ -573,19 +695,32 @@ export default function Home() {
   const [paramStats, setParamStats] = useState({}); // Stores { min, max } for parameters
   const [consoleLogs, setConsoleLogs] = useState([]);
   const [selectedPlotParams, setSelectedPlotParams] = useState({});
+  const [selectedAnalysisParams, setSelectedAnalysisParams] = useState({});
+  const [chartType, setChartType] = useState("line"); // line, area, bar, scatter
+  const [yAxisMode, setYAxisMode] = useState("normalized"); // shared, normalized
+  const [analysisDataLimit, setAnalysisDataLimit] = useState(50);
 
   // Hex packet hover highlighter
   const [hoveredParam, setHoveredParam] = useState(null);
 
   // Refs for tracking data history and canvas plotting without triggering React state lag
   const dataHistoryRef = useRef([]);
+  const fullFlightHistoryRef = useRef([]);
   const canvasRef = useRef(null);
+  const profileCanvasRef = useRef(null);
+  const altitudeCanvasRef = useRef(null);
+  const rawCanvasRef = useRef(null);
   const chartIsPausedRef = useRef(false);
   const [chartIsPaused, setChartIsPaused] = useState(false);
   const wsRef = useRef(null);
 
   const configRef = useRef(config);
   const selectedPlotParamsRef = useRef(selectedPlotParams);
+  const analysisCanvasRef = useRef(null);
+  const selectedAnalysisParamsRef = useRef(selectedAnalysisParams);
+  const chartTypeRef = useRef(chartType);
+  const yAxisModeRef = useRef(yAxisMode);
+  const analysisDataLimitRef = useRef(analysisDataLimit);
 
   useEffect(() => {
     configRef.current = config;
@@ -594,6 +729,22 @@ export default function Home() {
   useEffect(() => {
     selectedPlotParamsRef.current = selectedPlotParams;
   }, [selectedPlotParams]);
+
+  useEffect(() => {
+    selectedAnalysisParamsRef.current = selectedAnalysisParams;
+  }, [selectedAnalysisParams]);
+
+  useEffect(() => {
+    chartTypeRef.current = chartType;
+  }, [chartType]);
+
+  useEffect(() => {
+    yAxisModeRef.current = yAxisMode;
+  }, [yAxisMode]);
+
+  useEffect(() => {
+    analysisDataLimitRef.current = analysisDataLimit;
+  }, [analysisDataLimit]);
 
   // Manual hex inject input
   const [manualHex, setManualHex] = useState("AA550000000100B441A3333341E0000041F0000042480000447C0000447C000043F00000000000006A");
@@ -698,69 +849,17 @@ export default function Home() {
     return { total, sync, params, checksum, offsets };
   }, [config]);
 
-  // Pre-populate initial mock data history on mount
+  // Ensure clean standby state on mount with no pre-populated mock data
   useEffect(() => {
-    const initialHistory = [];
-    const count = 50;
-    let t = Math.floor(Date.now() / 1000) - count;
-    const initialStats = {};
-
-    for (let i = 0; i < count; i++) {
-      const idx = i;
-      const values = {
-        Time_Inst: t + idx,
-        Direction: Math.round((180 + Math.sin(idx / 10) * 45 + 360) % 360),
-        Speed: parseFloat((4.5 + Math.cos(idx / 15) * 2.0 + Math.random() * 0.5).toFixed(2)),
-        Dry_Bulb_Temp: parseFloat((22.0 - (idx * 0.05) + Math.sin(idx / 20) * 1.5).toFixed(2)),
-        Wet_Bulb_Temp: parseFloat((18.0 - (idx * 0.05) + Math.sin(idx / 20) * 1.2).toFixed(2)),
-        Relative_Humidity: parseFloat((65.0 + Math.sin(idx / 8) * 10 + Math.random() * 2).toFixed(1)),
-        Pressure_IMU: parseFloat((1013.25 - (idx * 0.8) + Math.cos(idx / 50) * 2).toFixed(2)),
-        Pressure_hPa: parseFloat((1013.25 - (idx * 0.8) + Math.cos(idx / 50) * 1.9).toFixed(2)),
-        Solar_Radiation: parseFloat((450.0 + Math.sin(idx / 30) * 150 + Math.random() * 10).toFixed(1)),
-        Rainfall: parseFloat((Math.max(0, Math.sin(idx / 100) * 2 + Math.random() * 0.5)).toFixed(2))
-      };
-
-      const rawHex = generateDummyHex(values);
-      const packet = {
-        isValid: true,
-        timestamp: Date.now() - (count - idx) * 1000,
-        values,
-        rawBytes: rawHex
-      };
-
-      initialHistory.push(packet);
-
-      Object.entries(values).forEach(([k, val]) => {
-        if (initialStats[k] === undefined) {
-          initialStats[k] = { min: val, max: val };
-        } else {
-          initialStats[k] = {
-            min: Math.min(initialStats[k].min, val),
-            max: Math.max(initialStats[k].max, val)
-          };
-        }
-      });
-    }
-
-    dataHistoryRef.current = initialHistory;
-    setParamStats(initialStats);
-    setLatestPacket(initialHistory[count - 1]);
+    dataHistoryRef.current = [];
+    fullFlightHistoryRef.current = [];
+    setParamStats({});
+    setLatestPacket(null);
     setStatus(prev => ({
       ...prev,
-      packetCount: count
+      packetCount: 0
     }));
-
-    const initialLogs = [];
-    initialHistory.forEach(pkt => {
-      initialLogs.unshift({
-        timestamp: pkt.timestamp,
-        rawBytes: pkt.rawBytes,
-        isValid: pkt.isValid,
-        error: null
-      });
-    });
-    setConsoleLogs(initialLogs);
-
+    setConsoleLogs([]);
     setTimeout(drawChart, 200);
   }, []);
 
@@ -859,7 +958,11 @@ export default function Home() {
         if (dataHistoryRef.current.length > 100) {
           dataHistoryRef.current.shift();
         }
+        fullFlightHistoryRef.current.push(packet);
         drawChart();
+        if (activeTab === "realtime_analysis") {
+          drawAnalysisChart();
+        }
       }
     }
 
@@ -905,8 +1008,7 @@ export default function Home() {
         Relative_Humidity: parseFloat((65.0 + Math.sin(count / 8) * 10 + Math.random() * 2).toFixed(1)),
         Pressure_IMU: parseFloat((1013.25 - (count * 0.8) + Math.cos(count / 50) * 2).toFixed(2)),
         Pressure_hPa: parseFloat((1013.25 - (count * 0.8) + Math.cos(count / 50) * 1.9).toFixed(2)),
-        Solar_Radiation: parseFloat((450.0 + Math.sin(count / 30) * 150 + Math.random() * 10).toFixed(1)),
-        Rainfall: parseFloat((Math.max(0, Math.sin(count / 100) * 2 + Math.random() * 0.5)).toFixed(2))
+        Solar_Radiation: parseFloat((450.0 + Math.sin(count / 30) * 150 + Math.random() * 10).toFixed(1))
       };
 
       config.parameters.forEach(p => {
@@ -953,11 +1055,16 @@ export default function Home() {
     }
     
     if (isLocal) {
+      let port = typeof window !== "undefined" ? (window.location.port || "5000") : "5000";
+      if (port === "3000") {
+        port = "5000";
+      }
       return {
-        http: `http://${host}:5000`,
-        ws: `ws://${host}:5000/ws`
+        http: `http://${host}:${port}`,
+        ws: `ws://${host}:${port}/ws`
       };
     }
+
     return {
       http: "https://drdo-uass.onrender.com",
       ws: "wss://drdo-uass.onrender.com/ws"
@@ -989,6 +1096,7 @@ export default function Home() {
           }
         });
         setSelectedPlotParams(defaultPlots);
+        setSelectedAnalysisParams(defaultPlots);
       } else if (msg.type === "status") {
         setStatus(msg.payload);
       } else if (msg.type === "data") {
@@ -1026,6 +1134,7 @@ export default function Home() {
         }
       });
       setSelectedPlotParams(defaultPlots);
+      setSelectedAnalysisParams(defaultPlots);
     } catch (e) {
       addConsoleLog("Failed to fetch configuration from backend", "error");
     }
@@ -1070,6 +1179,7 @@ export default function Home() {
       } else {
         addConsoleLog("Started telemetry data acquisition", "success");
         dataHistoryRef.current = [];
+        fullFlightHistoryRef.current = [];
         setLatestPacket(null);
         lastPacketTimeRef.current = 0;
         setIsDataRxActive(false);
@@ -1146,20 +1256,123 @@ export default function Home() {
     reader.onload = (event) => {
       const text = event.target.result;
       const lines = text.split("\n").map(l => l.trim()).filter(l => l.length > 0);
-      if (lines.length < 2) return;
-      const headers = lines[0].split(",");
-      const parsed = lines.slice(1).map(line => {
-        const parts = line.split(",");
-        const values = {};
-        headers.forEach((h, idx) => {
-          const cleanHeader = h.split(" ")[0].trim();
-          values[cleanHeader] = parseFloat(parts[idx]) || parts[idx];
+      if (lines.length === 0) {
+        addConsoleLog("Uploaded file is empty.", "error");
+        return;
+      }
+
+      let parsed = [];
+      const firstLine = lines[0];
+
+      // Check if it is a comma-separated CSV with headers
+      const isCSV = firstLine.includes(",") && !/^[0-9a-fA-F,\s]+$/.test(firstLine);
+
+      if (isCSV) {
+        if (lines.length < 2) {
+          addConsoleLog("CSV file must contain a header and at least one data row.", "error");
+          return;
+        }
+        const headers = firstLine.split(",");
+        parsed = lines.slice(1).map((line, idx) => {
+          const parts = line.split(",");
+          const values = {};
+          headers.forEach((h, hIdx) => {
+            const cleanHeader = h.split(" ")[0].trim();
+            values[cleanHeader] = parseFloat(parts[hIdx]) || parts[hIdx];
+          });
+          return { isValid: true, timestamp: Date.now() + idx, values };
         });
-        return { isValid: true, timestamp: Date.now(), values };
-      });
-      setReplayData(parsed);
+      } else {
+        // Hex-string format from notepad file
+        const parameters = config.parameters;
+        const isLittle = config.byteOrder === "little";
+
+        parsed = lines.map((line, lineIdx) => {
+          const cleanLine = line.replace(/[^0-9a-fA-F]/g, "");
+          if (cleanLine.length === 0) return null;
+
+          try {
+            const bytes = new Uint8Array(cleanLine.match(/.{1,2}/g).map(byte => parseInt(byte, 16)));
+            let idx = 0;
+
+            // Verify Sync Header
+            if (config.syncHeader) {
+              const syncHex = config.syncHeader.replace(/[^0-9a-fA-F]/g, "");
+              const syncBytes = new Uint8Array(syncHex.match(/.{1,2}/g).map(byte => parseInt(byte, 16)));
+              let syncMatch = true;
+              for (let i = 0; i < syncBytes.length; i++) {
+                if (bytes[i] !== syncBytes[i]) {
+                  syncMatch = false;
+                  break;
+                }
+              }
+              if (!syncMatch) {
+                return { isValid: false, error: `Sync header mismatch at line ${lineIdx + 1}`, values: {} };
+              }
+              idx += syncBytes.length;
+            }
+
+            // Decode parameters dynamically using client parameters configuration
+            const values = {};
+            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+            for (const p of parameters) {
+              const size = getDataTypeSize(p.dataType);
+              if (idx + size > bytes.length) {
+                return { isValid: false, error: `Insufficient bytes for parameter ${p.name} at line ${lineIdx + 1}`, values: {} };
+              }
+
+              let val = 0;
+              switch (p.dataType) {
+                case "uint8":
+                  val = view.getUint8(idx);
+                  break;
+                case "int8":
+                  val = view.getInt8(idx);
+                  break;
+                case "uint16":
+                  val = view.getUint16(idx, isLittle);
+                  break;
+                case "int16":
+                  val = view.getInt16(idx, isLittle);
+                  break;
+                case "uint32":
+                  val = view.getUint32(idx, isLittle);
+                  break;
+                case "int32":
+                  val = view.getInt32(idx, isLittle);
+                  break;
+                case "float32":
+                  val = view.getFloat32(idx, isLittle);
+                  break;
+                case "float64":
+                  val = view.getFloat64(idx, isLittle);
+                  break;
+                default:
+                  val = 0;
+              }
+              idx += size;
+              values[p.name] = val;
+            }
+
+            return { isValid: true, timestamp: Date.now() + lineIdx, values };
+          } catch (err) {
+            return { isValid: false, error: `Parse error at line ${lineIdx + 1}: ${err.message}`, values: {} };
+          }
+        }).filter(item => item !== null);
+      }
+
+      const validParsed = parsed.filter(p => p.isValid);
+      if (validParsed.length === 0) {
+        const errorMsg = parsed.find(p => !p.isValid)?.error || "Could not parse any valid telemetry data.";
+        addConsoleLog(errorMsg, "error");
+        return;
+      }
+
+      setReplayData(validParsed);
+      fullFlightHistoryRef.current = validParsed;
       setReplayIndex(0);
-      addConsoleLog(`Loaded ${parsed.length} data rows from CSV for Replay.`, "success");
+      addConsoleLog(`Loaded ${validParsed.length} data rows from ${file.name} for Replay.`, "success");
     };
     reader.readAsText(file);
   };
@@ -1182,7 +1395,17 @@ export default function Home() {
             if (dataHistoryRef.current.length > 100) {
               dataHistoryRef.current.shift();
             }
+            fullFlightHistoryRef.current.push(packet);
             drawChart();
+
+            // Redraw active tab diagrams in replay
+            if (activeTab === "profile_diagram") {
+              drawProfileDiagram();
+            } else if (activeTab === "altitude_diagram") {
+              drawAltitudeDiagram();
+            } else if (activeTab === "raw_data_diagram") {
+              drawRawDataDiagram();
+            }
           }
           return nextIdx;
         });
@@ -1231,8 +1454,7 @@ export default function Home() {
         Relative_Humidity: parseFloat(rh.toFixed(1)),
         Pressure_IMU: parseFloat(pressure.toFixed(2)),
         Pressure_hPa: parseFloat((pressure - 0.5).toFixed(2)),
-        Solar_Radiation: parseFloat(sol.toFixed(1)),
-        Rainfall: parseFloat(rain.toFixed(2))
+        Solar_Radiation: parseFloat(sol.toFixed(1))
       };
 
       const rawHex = generateDummyHex(values);
@@ -1246,6 +1468,7 @@ export default function Home() {
     }
 
     setReplayData(generatedData);
+    fullFlightHistoryRef.current = generatedData;
     setReplayIndex(0);
     setLatestPacket(generatedData[0]);
     addConsoleLog("Loaded weather balloon simulation flight dataset (120 records). Ready for playback.", "success");
@@ -2120,6 +2343,661 @@ export default function Home() {
     drawChart();
   }, [selectedPlotParams, config]);
 
+  // High performance custom analysis chart drawer
+  const drawAnalysisChart = () => {
+    const canvas = analysisCanvasRef.current;
+    if (!canvas) return;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.scale(dpr, dpr);
+
+    const width = rect.width;
+    const height = rect.height;
+
+    // Clear background
+    ctx.fillStyle = "#121826";
+    ctx.fillRect(0, 0, width, height);
+
+    const fullHistory = dataHistoryRef.current;
+    const limit = analysisDataLimitRef.current;
+    const history = fullHistory.slice(-limit);
+
+    if (history.length < 2) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = "14px 'Inter'";
+      ctx.textAlign = "center";
+      ctx.fillText("Waiting for live telemetry stream data...", width / 2, height / 2);
+      return;
+    }
+
+    const activeParams = configRef.current.parameters.filter(p =>
+      (p.mode === "both" || p.mode === "plot") && selectedAnalysisParamsRef.current[p.name]
+    );
+
+    if (activeParams.length === 0) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = "14px 'Inter'";
+      ctx.textAlign = "center";
+      ctx.fillText("Select parameters from the sidebar to visualize them", width / 2, height / 2);
+      return;
+    }
+
+    const padding = { top: 30, right: 30, bottom: 40, left: 60 };
+    const plotWidth = width - padding.left - padding.right;
+    const plotHeight = height - padding.top - padding.bottom;
+
+    // Draw Grid Lines
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+
+    const gridCols = 5;
+    for (let i = 0; i <= gridCols; i++) {
+      const x = padding.left + (plotWidth / gridCols) * i;
+      ctx.beginPath();
+      ctx.moveTo(x, padding.top);
+      ctx.lineTo(x, height - padding.bottom);
+      ctx.stroke();
+    }
+
+    const gridRows = 5;
+    for (let i = 0; i <= gridRows; i++) {
+      const y = padding.top + (plotHeight / gridRows) * i;
+      ctx.beginPath();
+      ctx.moveTo(padding.left, y);
+      ctx.lineTo(width - padding.right, y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    const isNormalized = yAxisModeRef.current === "normalized";
+    const type = chartTypeRef.current;
+
+    // Calculate min/max limits
+    const paramLimits = {};
+    let globalMin = Infinity;
+    let globalMax = -Infinity;
+
+    activeParams.forEach(p => {
+      let pMin = Infinity;
+      let pMax = -Infinity;
+      history.forEach(packet => {
+        const val = packet.values[p.name];
+        if (val !== undefined) {
+          if (val < pMin) pMin = val;
+          if (val > pMax) pMax = val;
+          if (val < globalMin) globalMin = val;
+          if (val > globalMax) globalMax = val;
+        }
+      });
+
+      if (pMin === pMax) {
+        pMin -= 5;
+        pMax += 5;
+      }
+      if (pMin === Infinity) {
+        pMin = 0;
+        pMax = 100;
+      }
+      
+      const pRange = pMax - pMin;
+      const pPad = pRange * 0.1 || 1.0;
+      paramLimits[p.name] = { min: pMin - pPad, max: pMax + pPad };
+    });
+
+    if (globalMin === globalMax) {
+      globalMin -= 5;
+      globalMax += 5;
+    }
+    if (globalMin === Infinity) {
+      globalMin = 0;
+      globalMax = 100;
+    }
+    const globalRange = globalMax - globalMin;
+    const globalPad = globalRange * 0.1 || 1.0;
+    const globalYMin = globalMin - globalPad;
+    const globalYMax = globalMax + globalPad;
+
+    // Y Axis Labels
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "10px 'JetBrains Mono'";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+
+    for (let i = 0; i <= gridRows; i++) {
+      const y = padding.top + (plotHeight / gridRows) * i;
+      if (isNormalized) {
+        const percentage = 100 - (100 / gridRows) * i;
+        ctx.fillText(`${percentage}%`, padding.left - 10, y);
+      } else {
+        const yVal = globalYMax - ((globalYMax - globalYMin) / gridRows) * i;
+        ctx.fillText(yVal.toFixed(1), padding.left - 10, y);
+      }
+    }
+
+    // X Axis Labels
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const labelSpacing = Math.max(1, Math.ceil(history.length / 5));
+    for (let i = 0; i < history.length; i += labelSpacing) {
+      const x = padding.left + (plotWidth / (history.length - 1)) * i;
+      const elapsed = Math.round((history[i].timestamp - history[history.length - 1].timestamp) / 1000);
+      ctx.fillText(`${elapsed}s`, x, height - padding.bottom + 10);
+    }
+
+    // Drawing shapes based on format
+    if (type === "bar") {
+      const numPackets = history.length;
+      const groupWidth = plotWidth / numPackets;
+      const barPadding = 1.5;
+      const activeCount = activeParams.length;
+
+      history.forEach((packet, idx) => {
+        const groupX = padding.left + groupWidth * idx;
+        
+        activeParams.forEach((p, pIdx) => {
+          const val = packet.values[p.name];
+          if (val === undefined) return;
+
+          const limitInfo = isNormalized ? paramLimits[p.name] : { min: globalYMin, max: globalYMax };
+          const minL = limitInfo.min;
+          const maxL = limitInfo.max;
+
+          const normalizedHeight = Math.max(0, Math.min(plotHeight, plotHeight * ((val - minL) / (maxL - minL))));
+          const barWidth = Math.max(1.5, (groupWidth - barPadding * 2) / activeCount);
+          const barX = groupX + barPadding + barWidth * pIdx;
+          const barY = height - padding.bottom - normalizedHeight;
+
+          const color = getParamColor(p.name);
+          ctx.fillStyle = `rgba(${color.rgb}, 0.85)`;
+          ctx.fillRect(barX, barY, barWidth - 0.5, normalizedHeight);
+        });
+      });
+    } else {
+      activeParams.forEach((p) => {
+        const color = getParamColor(p.name);
+        const limitInfo = isNormalized ? paramLimits[p.name] : { min: globalYMin, max: globalYMax };
+        const minL = limitInfo.min;
+        const maxL = limitInfo.max;
+
+        if (type === "line" || type === "area") {
+          ctx.strokeStyle = color.hex;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          let firstPoint = true;
+
+          history.forEach((packet, idx) => {
+            const val = packet.values[p.name];
+            if (val === undefined) return;
+
+            const x = padding.left + (plotWidth / (history.length - 1)) * idx;
+            const y = padding.top + plotHeight * (1 - (val - minL) / (maxL - minL));
+
+            if (firstPoint) {
+              ctx.moveTo(x, y);
+              firstPoint = false;
+            } else {
+              ctx.lineTo(x, y);
+            }
+          });
+          ctx.stroke();
+
+          if (type === "area") {
+            ctx.lineTo(padding.left + plotWidth, height - padding.bottom);
+            ctx.lineTo(padding.left, height - padding.bottom);
+            ctx.closePath();
+
+            const grad = ctx.createLinearGradient(0, padding.top, 0, height - padding.bottom);
+            grad.addColorStop(0, `rgba(${color.rgb}, 0.15)`);
+            grad.addColorStop(1, `rgba(${color.rgb}, 0.0)`);
+            ctx.fillStyle = grad;
+            ctx.fill();
+          }
+        } else if (type === "scatter") {
+          history.forEach((packet, idx) => {
+            const val = packet.values[p.name];
+            if (val === undefined) return;
+
+            const x = padding.left + (plotWidth / (history.length - 1)) * idx;
+            const y = padding.top + plotHeight * (1 - (val - minL) / (maxL - minL));
+
+            ctx.beginPath();
+            ctx.arc(x, y, 4, 0, 2 * Math.PI);
+            ctx.fillStyle = color.hex;
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(x, y, 7, 0, 2 * Math.PI);
+            ctx.strokeStyle = `rgba(${color.rgb}, 0.25)`;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          });
+        }
+
+        if (type === "line" || type === "area") {
+          const lastVal = history[history.length - 1].values[p.name];
+          if (lastVal !== undefined) {
+            const lastX = padding.left + plotWidth;
+            const lastY = padding.top + plotHeight * (1 - (lastVal - minL) / (maxL - minL));
+
+            ctx.beginPath();
+            ctx.arc(lastX, lastY, 5, 0, 2 * Math.PI);
+            ctx.fillStyle = color.hex;
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(lastX, lastY, 10, 0, 2 * Math.PI);
+            ctx.strokeStyle = `rgba(${color.rgb}, 0.4)`;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        }
+      });
+    }
+
+    // Border
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(padding.left, padding.top, plotWidth, plotHeight);
+  };
+
+  useEffect(() => {
+    drawAnalysisChart();
+  }, [selectedAnalysisParams, chartType, yAxisMode, analysisDataLimit, config]);
+
+  // Canvas drawing functions for DRDO soundings visualizations
+  const drawProfileDiagram = () => {
+    const canvas = profileCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.scale(dpr, dpr);
+
+    const width = rect.width;
+    const height = rect.height;
+
+    // Background
+    ctx.fillStyle = "#121826";
+    ctx.fillRect(0, 0, width, height);
+
+    const history = fullFlightHistoryRef.current;
+    if (history.length < 1) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = "14px 'Inter', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Waiting for telemetry data...", width / 2, height / 2);
+      return;
+    }
+
+    const padding = { top: 30, right: 30, bottom: 40, left: 60 };
+    const plotWidth = width - padding.left - padding.right;
+    const plotHeight = height - padding.top - padding.bottom;
+
+    const minTemp = -80;
+    const maxTemp = 40;
+    const maxAltKm = 30;
+
+    const getX = (t) => padding.left + ((t - minTemp) / (maxTemp - minTemp)) * plotWidth;
+    const getY = (alt) => padding.top + plotHeight - (alt / (maxAltKm * 1000)) * plotHeight;
+
+    // Draw grid
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+
+    // Temp lines (vertical)
+    for (let t = -80; t <= 40; t += 20) {
+      const x = getX(t);
+      ctx.beginPath();
+      ctx.moveTo(x, padding.top);
+      ctx.lineTo(x, padding.top + plotHeight);
+      ctx.stroke();
+      
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#64748b";
+      ctx.font = "10px 'Inter', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(`${t}°C`, x, padding.top + plotHeight + 15);
+      ctx.setLineDash([4, 4]);
+    }
+
+    // Altitude lines (horizontal)
+    for (let alt = 0; alt <= 30; alt += 5) {
+      const y = getY(alt * 1000);
+      ctx.beginPath();
+      ctx.moveTo(padding.left, y);
+      ctx.lineTo(padding.left + plotWidth, y);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#64748b";
+      ctx.font = "10px 'Inter', sans-serif";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${alt} km`, padding.left - 10, y);
+      ctx.setLineDash([4, 4]);
+    }
+    ctx.setLineDash([]);
+
+    // Draw 0°C highlight vertical axis line
+    const xZero = getX(0);
+    ctx.strokeStyle = "rgba(239, 68, 68, 0.25)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(xZero, padding.top);
+    ctx.lineTo(xZero, padding.top + plotHeight);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(padding.left, padding.top, plotWidth, plotHeight);
+
+    // Plot lines
+    ctx.lineWidth = 2.0;
+
+    // Dry Temp
+    ctx.strokeStyle = "#ef4444";
+    ctx.beginPath();
+    let firstDry = true;
+    history.forEach((pkt) => {
+      const dryVal = pkt.values["Dry_Bulb_Temp"];
+      const pVal = pkt.values["Pressure_hPa"] || pkt.values["Pressure_IMU"] || 1013.25;
+      const calculatedAlt = -8000.0 * Math.log(Math.max(1, pVal) / 1013.25);
+      
+      if (dryVal !== undefined && dryVal !== null) {
+        const x = getX(dryVal);
+        const y = getY(calculatedAlt);
+        if (x >= padding.left && x <= padding.left + plotWidth && y >= padding.top && y <= padding.top + plotHeight) {
+          if (firstDry) {
+            ctx.moveTo(x, y);
+            firstDry = false;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+      }
+    });
+    ctx.stroke();
+
+    // Wet Temp
+    ctx.strokeStyle = "#3b82f6";
+    ctx.beginPath();
+    let firstWet = true;
+    history.forEach((pkt) => {
+      const wetVal = pkt.values["Wet_Bulb_Temp"];
+      const pVal = pkt.values["Pressure_hPa"] || pkt.values["Pressure_IMU"] || 1013.25;
+      const calculatedAlt = -8000.0 * Math.log(Math.max(1, pVal) / 1013.25);
+      
+      if (wetVal !== undefined && wetVal !== null) {
+        const x = getX(wetVal);
+        const y = getY(calculatedAlt);
+        if (x >= padding.left && x <= padding.left + plotWidth && y >= padding.top && y <= padding.top + plotHeight) {
+          if (firstWet) {
+            ctx.moveTo(x, y);
+            firstWet = false;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+      }
+    });
+    ctx.stroke();
+
+    // Legends
+    ctx.fillStyle = "#ef4444";
+    ctx.fillRect(padding.left + 20, padding.top + 15, 12, 6);
+    ctx.fillStyle = "#fff";
+    ctx.font = "10px 'Inter', sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Dry Temp (°C)", padding.left + 38, padding.top + 18);
+
+    ctx.fillStyle = "#3b82f6";
+    ctx.fillRect(padding.left + 150, padding.top + 15, 12, 6);
+    ctx.fillStyle = "#fff";
+    ctx.fillText("Wet Temp (°C)", padding.left + 168, padding.top + 18);
+  };
+
+  const drawAltitudeDiagram = () => {
+    const canvas = altitudeCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.scale(dpr, dpr);
+
+    const width = rect.width;
+    const height = rect.height;
+
+    ctx.fillStyle = "#121826";
+    ctx.fillRect(0, 0, width, height);
+
+    const history = fullFlightHistoryRef.current;
+    if (history.length < 1) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = "14px 'Inter', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Waiting for telemetry data...", width / 2, height / 2);
+      return;
+    }
+
+    const padding = { top: 30, right: 30, bottom: 40, left: 60 };
+    const plotWidth = width - padding.left - padding.right;
+    const plotHeight = height - padding.top - padding.bottom;
+
+    const maxAlt = 35000;
+    const startSec = history[0].values["Time_Inst"] || 0;
+    const latestSec = history[history.length - 1].values["Time_Inst"] || startSec;
+    const elapsedTotal = Math.max(600, latestSec - startSec);
+
+    const getX = (t) => padding.left + ((t - startSec) / elapsedTotal) * plotWidth;
+    const getY = (alt) => padding.top + plotHeight - (alt / maxAlt) * plotHeight;
+
+    // Draw grid
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+
+    const stepX = Math.round(elapsedTotal / 5);
+    for (let t = startSec; t <= latestSec; t += stepX) {
+      const x = getX(t);
+      ctx.beginPath();
+      ctx.moveTo(x, padding.top);
+      ctx.lineTo(x, padding.top + plotHeight);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#64748b";
+      ctx.font = "10px 'Inter', sans-serif";
+      ctx.textAlign = "center";
+      const displaySec = t - startSec;
+      const mm = Math.floor(displaySec / 60).toString().padStart(2, '0');
+      const ss = (displaySec % 60).toString().padStart(2, '0');
+      ctx.fillText(`${mm}:${ss}`, x, padding.top + plotHeight + 15);
+      ctx.setLineDash([4, 4]);
+    }
+
+    for (let alt = 0; alt <= 35000; alt += 5000) {
+      const y = getY(alt);
+      ctx.beginPath();
+      ctx.moveTo(padding.left, y);
+      ctx.lineTo(padding.left + plotWidth, y);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#64748b";
+      ctx.font = "10px 'Inter', sans-serif";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${alt} m`, padding.left - 10, y);
+      ctx.setLineDash([4, 4]);
+    }
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(padding.left, padding.top, plotWidth, plotHeight);
+
+    ctx.strokeStyle = "var(--accent-cyan)";
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    history.forEach((pkt, idx) => {
+      const t = pkt.values["Time_Inst"] || (startSec + idx);
+      const pVal = pkt.values["Pressure_hPa"] || pkt.values["Pressure_IMU"] || 1013.25;
+      const calculatedAlt = -8000.0 * Math.log(Math.max(1, pVal) / 1013.25);
+      
+      const x = getX(t);
+      const y = getY(calculatedAlt);
+      if (idx === 0) {
+        ctx.moveTo(x, y);
+      } else {
+        ctx.lineTo(x, y);
+      }
+    });
+    ctx.stroke();
+
+    ctx.fillStyle = "var(--accent-cyan)";
+    ctx.fillRect(padding.left + 20, padding.top + 15, 12, 6);
+    ctx.fillStyle = "#fff";
+    ctx.font = "10px 'Inter', sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Altitude Ascent Profile (m)", padding.left + 38, padding.top + 18);
+  };
+
+  const drawRawDataDiagram = () => {
+    const canvas = rawCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.scale(dpr, dpr);
+
+    const width = rect.width;
+    const height = rect.height;
+
+    ctx.fillStyle = "#121826";
+    ctx.fillRect(0, 0, width, height);
+
+    const history = fullFlightHistoryRef.current;
+    if (history.length < 1) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = "14px 'Inter', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Waiting for telemetry data...", width / 2, height / 2);
+      return;
+    }
+
+    const padding = { top: 30, right: 30, bottom: 40, left: 60 };
+    const plotWidth = width - padding.left - padding.right;
+    const plotHeight = height - padding.top - padding.bottom;
+
+    const maxPacketSize = 100;
+    const startSec = history[0].values["Time_Inst"] || 0;
+    const latestSec = history[history.length - 1].values["Time_Inst"] || startSec;
+    const elapsedTotal = Math.max(600, latestSec - startSec);
+
+    const getX = (t) => padding.left + ((t - startSec) / elapsedTotal) * plotWidth;
+    const getY = (sizeVal) => padding.top + plotHeight - (sizeVal / maxPacketSize) * plotHeight;
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+
+    const stepX = Math.round(elapsedTotal / 5);
+    for (let t = startSec; t <= latestSec; t += stepX) {
+      const x = getX(t);
+      ctx.beginPath();
+      ctx.moveTo(x, padding.top);
+      ctx.lineTo(x, padding.top + plotHeight);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#64748b";
+      ctx.font = "10px 'Inter', sans-serif";
+      ctx.textAlign = "center";
+      const displaySec = t - startSec;
+      ctx.fillText(`${Math.floor(displaySec / 60)}m ${displaySec % 60}s`, x, padding.top + plotHeight + 15);
+      ctx.setLineDash([4, 4]);
+    }
+
+    for (let sizeVal = 0; sizeVal <= 100; sizeVal += 20) {
+      const y = getY(sizeVal);
+      ctx.beginPath();
+      ctx.moveTo(padding.left, y);
+      ctx.lineTo(padding.left + plotWidth, y);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#64748b";
+      ctx.font = "10px 'Inter', sans-serif";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${sizeVal} B`, padding.left - 10, y);
+      ctx.setLineDash([4, 4]);
+    }
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(padding.left, padding.top, plotWidth, plotHeight);
+
+    history.forEach((pkt, idx) => {
+      const t = pkt.values["Time_Inst"] || (startSec + idx);
+      const rawBytesLength = pkt.rawBytes ? pkt.rawBytes.length / 2 : 10;
+      
+      const x = getX(t);
+      const y = getY(rawBytesLength);
+
+      ctx.beginPath();
+      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = pkt.isValid ? "var(--accent-green)" : "var(--accent-red)";
+      ctx.fill();
+    });
+
+    ctx.fillStyle = "var(--accent-green)";
+    ctx.beginPath(); ctx.arc(padding.left + 20, padding.top + 18, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "10px 'Inter', sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Valid Packet Size (Bytes)", padding.left + 32, padding.top + 18);
+
+    ctx.fillStyle = "var(--accent-red)";
+    ctx.beginPath(); ctx.arc(padding.left + 180, padding.top + 18, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.fillText("Invalid Frame Packet (Failed Checksum)", padding.left + 192, padding.top + 18);
+  };
+
+  useEffect(() => {
+    if (activeTab === "profile_diagram") {
+      drawProfileDiagram();
+    } else if (activeTab === "altitude_diagram") {
+      drawAltitudeDiagram();
+    } else if (activeTab === "raw_data_diagram") {
+      drawRawDataDiagram();
+    }
+  }, [activeTab]);
+
   // Clean raw hex bytes representation helper
   const renderHexBytes = (rawHex) => {
     if (!rawHex) return null;
@@ -2602,9 +3480,9 @@ export default function Home() {
       {/* Middle Body Area */}
       <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
         {/* Left Sidebar */}
-        <aside className="sidebar" style={{ width: "220px", display: "flex", flexDirection: "column", justifyContent: "space-between", height: "100%" }}>
-          <div>
-            <div style={{ paddingBottom: "16px", marginBottom: "16px", borderBottom: "1px solid rgba(255, 255, 255, 0.05)" }}>
+        <aside className="sidebar" style={{ width: "220px", display: "flex", flexDirection: "column", justifyContent: "space-between", height: "100%", overflow: "hidden" }}>
+          <div style={{ display: "flex", flexDirection: "column", overflow: "hidden", flex: 1 }}>
+            <div style={{ paddingBottom: "16px", marginBottom: "16px", borderBottom: "1px solid rgba(255, 255, 255, 0.05)", flexShrink: 0 }}>
               <span style={{ fontSize: "0.6rem", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em", display: "block" }}>MISSION CONTROL</span>
               <h1 style={{ fontSize: "1.1rem", fontWeight: "800", color: "var(--accent-cyan)", margin: "4px 0" }}>UASS Control</h1>
               <span style={{ fontSize: "0.65rem", color: status.isCapturing ? (isDataRxActive ? "var(--accent-green)" : "var(--accent-orange)") : "var(--text-muted)", fontWeight: "600" }}>
@@ -2612,16 +3490,54 @@ export default function Home() {
               </span>
             </div>
 
-            <nav style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-              {sidebarNavItems.map(item => (
+            <nav className="no-scrollbar" style={{ display: "flex", flexDirection: "column", gap: "6px", overflowY: "auto", flex: 1, paddingRight: "4px" }}>
+              <div style={{ fontSize: "0.55rem", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em", padding: "6px 10px 2px 10px", fontWeight: "700" }}>
+                Mission Control
+              </div>
+              {controlNavItems.map(item => (
                 <button
                   key={item.id}
                   className={`sidebar-nav-btn ${activeTab === item.id ? 'active' : ''}`}
                   onClick={() => {
                     setActiveTab(item.id);
-                    if (item.id === "dashboard" || item.id === "graph_analytics") {
+                    if (item.id === "dashboard") {
                       setTimeout(drawChart, 100);
                     }
+                  }}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              ))}
+
+              <div style={{ fontSize: "0.55rem", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em", padding: "12px 10px 2px 10px", fontWeight: "700" }}>
+                Visualization
+              </div>
+              {visualNavItems.map(item => (
+                <button
+                  key={item.id}
+                  className={`sidebar-nav-btn ${activeTab === item.id ? 'active' : ''}`}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    if (item.id === "realtime_analysis") {
+                      setTimeout(drawAnalysisChart, 100);
+                    }
+                  }}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              ))}
+
+              <div style={{ fontSize: "0.55rem", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.08em", padding: "12px 10px 2px 10px", fontWeight: "700" }}>
+                System
+              </div>
+              {systemNavItems.map(item => (
+                <button
+                  key={item.id}
+                  className={`sidebar-nav-btn ${activeTab === item.id ? 'active' : ''}`}
+                  onClick={() => {
+                    setActiveTab(item.id);
                   }}
                 >
                   {item.icon}
@@ -2632,7 +3548,7 @@ export default function Home() {
           </div>
 
           {/* Signal Strength */}
-          <div className="signal-strength-container">
+          <div className="signal-strength-container" style={{ flexShrink: 0, marginTop: "10px" }}>
             <div className="signal-strength-title">SIGNAL STRENGTH</div>
             <div className="signal-bars">
               <div className={`signal-bar ${status.isCapturing && isDataRxActive ? 'active' : ''}`} style={{ height: "4px" }} />
@@ -2691,40 +3607,30 @@ export default function Home() {
                     <span style={{ fontSize: "0.65rem", color: "var(--accent-green)", fontWeight: "700" }}>● REAL-TIME BROADCAST</span>
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "12px", flex: 1 }}>
-                    {/* 8 parameter cards matching the image exactly */}
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: "12px", flex: 1 }}>
                     {(() => {
-                      const paramList = [
-                        { key: "Direction", label: "DIRECTION", unit: "DEG", icon: <Compass size={14} /> },
-                        { key: "Speed", label: "WIND SPEED", unit: "M/S", icon: <Wind size={14} /> },
-                        { key: "Dry_Bulb_Temp", label: "DRY TEMP", unit: "°C", icon: <Thermometer size={14} /> },
-                        { key: "Relative_Humidity", label: "RH", unit: "%", icon: <Percent size={14} /> },
-                        { key: "Pressure_hPa", label: "PRESSURE", unit: "HPA", icon: <Gauge size={14} /> },
-                        { key: "Solar_Radiation", label: "SOLAR RAD", unit: "W/M²", icon: <Sun size={14} /> },
-                        { key: "Rainfall", label: "RAINFALL", unit: "MM", icon: <CloudRain size={14} /> },
-                        { key: "Time_Inst", label: "TIME", unit: "UTC", icon: <Clock size={14} /> }
-                      ];
-
-                      return paramList.map((param) => {
-                        const pDef = config.parameters.find(p => p.name.toLowerCase().includes(param.key.toLowerCase()));
-                        const actualName = pDef ? pDef.name : param.key;
-                        const val = latestPacket && latestPacket.isValid ? latestPacket.values[actualName] : null;
-                        const color = getParamColor(actualName);
-                        const isFlashed = flashingCards[actualName];
-                        const trend = val !== null ? getParamTrend(actualName, val) : { text: "stable", color: "var(--text-muted)", symbol: "■" };
+                      const activeParams = config.parameters.filter(p => p.mode !== "ignore");
+                      return activeParams.map((p) => {
+                        const val = latestPacket && latestPacket.isValid ? latestPacket.values[p.name] : null;
+                        const color = getParamColor(p.name);
+                        const isFlashed = flashingCards[p.name];
+                        const trend = val !== null ? getParamTrend(p.name, val) : { text: "stable", color: "var(--text-muted)", symbol: "■" };
 
                         let displayVal = "---";
                         if (val !== null) {
-                          if (param.key === "Time_Inst") {
-                            displayVal = `${Math.floor(val / 3600).toString().padStart(2, '0')}:${Math.floor((val % 3600) / 60).toString().padStart(2, '0')}`;
+                          if (p.name.toLowerCase().includes("time")) {
+                            displayVal = `${Math.floor(val / 3600).toString().padStart(2, '0')}:${Math.floor((val % 3600) / 60).toString().padStart(2, '0')}:${Math.floor(val % 60).toString().padStart(2, '0')}`;
                           } else {
-                            displayVal = val.toFixed(1);
+                            displayVal = p.dataType.startsWith("float") ? val.toFixed(2) : val.toFixed(0);
                           }
                         }
 
+                        const label = p.name.replace(/_/g, " ").toUpperCase();
+                        const icon = getParamIcon(p.name);
+
                         return (
                           <div
-                            key={param.key}
+                            key={p.name}
                             className={`telemetry-sensor-card ${isFlashed ? 'flash' : ''}`}
                             style={{
                               height: "90px",
@@ -2736,14 +3642,14 @@ export default function Home() {
                             }}
                           >
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                              <span style={{ fontSize: "0.65rem", color: "var(--text-secondary)", fontWeight: "600" }}>{param.label}</span>
-                              <span style={{ color: color.hex }}>{param.icon}</span>
+                              <span style={{ fontSize: "0.65rem", color: "var(--text-secondary)", fontWeight: "600" }}>{label}</span>
+                              <span style={{ color: color.hex }}>{icon}</span>
                             </div>
                             <div style={{ display: "flex", alignItems: "baseline", gap: "4px", margin: "4px 0" }}>
-                              <span style={{ fontSize: "1.4rem", fontWeight: "800", color: "#fff", fontFamily: "var(--font-mono)" }}>
+                              <span style={{ fontSize: "1.25rem", fontWeight: "800", color: "#fff", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                                 {displayVal}
                               </span>
-                              <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>{param.unit}</span>
+                              <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>{p.unit}</span>
                             </div>
                             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.6rem", color: "var(--text-muted)" }}>
                               <span style={{ color: (status.isCapturing && !isDataRxActive) ? "var(--accent-orange)" : trend.color }}>
@@ -3622,11 +4528,11 @@ export default function Home() {
                   </div>
 
                   <div className="form-group">
-                    <label style={{ color: "var(--text-secondary)", fontSize: "0.7rem", marginBottom: "8px" }}>SELECT TELEMETRY LOG FILE (.CSV)</label>
+                    <label style={{ color: "var(--text-secondary)", fontSize: "0.7rem", marginBottom: "8px" }}>SELECT TELEMETRY LOG FILE (.CSV, .TXT)</label>
                     <div style={{ position: "relative", overflow: "hidden", display: "inline-block", width: "100%" }}>
                       <input
                         type="file"
-                        accept=".csv"
+                        accept=".csv,.txt"
                         onChange={handleCSVUpload}
                         style={{ fontSize: "0.8rem", width: "100%", background: "rgba(255,255,255,0.02)", border: "1px solid var(--border-color)", borderRadius: "4px", padding: "8px", cursor: "pointer" }}
                       />
@@ -3773,6 +4679,674 @@ export default function Home() {
                         </div>
                       );
                     })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* SENSOR/GPS TABLE VIEW */}
+            {activeTab === "gps_table" && (
+              <div className="mission-dashboard-grid animate-fade-in" style={{ gridTemplateColumns: "1fr", gap: "16px" }}>
+                <div className="col-12 glass-card-aerospace" style={{ display: "flex", flexDirection: "column", height: "550px" }}>
+                  <div className="aerospace-card-header" style={{ justifyContent: "space-between" }}>
+                    <span className="aerospace-card-title"><Database size={16} /> SENSOR/GPS TELEMETRY DATA LOG</span>
+                    <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>Total Packets: {fullFlightHistoryRef.current.length}</span>
+                  </div>
+                  
+                  <div style={{ flex: 1, overflow: "auto", marginTop: "12px" }}>
+                    <table style={{ width: "100%", fontSize: "0.75rem", borderCollapse: "collapse", textAlign: "left" }}>
+                      <thead>
+                        <tr style={{ background: "rgba(255, 255, 255, 0.03)", borderBottom: "1px solid rgba(255,255,255,0.08)", position: "sticky", top: 0, zIndex: 1 }}>
+                          <th style={{ padding: "10px" }}>Packet #</th>
+                          <th style={{ padding: "10px" }}>Time (UTC)</th>
+                          {config.parameters.filter(p => p.mode !== "ignore").map(p => (
+                            <th key={p.name} style={{ padding: "10px" }}>{p.name.replace(/_/g, " ")} {p.unit ? `(${p.unit})` : ""}</th>
+                          ))}
+                          {config.parameters.some(p => p.name.toLowerCase().includes("pressure")) && (
+                            <th style={{ padding: "10px" }}>Computed Alt (m)</th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {fullFlightHistoryRef.current.length === 0 ? (
+                          <tr>
+                            <td colSpan={config.parameters.filter(p => p.mode !== "ignore").length + 3} style={{ padding: "20px", textAlign: "center", color: "var(--text-muted)" }}>No telemetry data recorded yet. Start data stream to populate.</td>
+                          </tr>
+                        ) : (
+                          fullFlightHistoryRef.current.slice().reverse().map((pkt, idx) => {
+                            const index = fullFlightHistoryRef.current.length - idx;
+                            const timeVal = findParamValue(pkt.values, ["Time_Inst", "time", "t"]);
+                            let timeStr = "---";
+                            if (timeVal !== null) {
+                              timeStr = `${Math.floor(timeVal / 3600).toString().padStart(2, '0')}:${Math.floor((timeVal % 3600) / 60).toString().padStart(2, '0')}:${(timeVal % 60).toString().padStart(2, '0')}`;
+                            } else {
+                              timeStr = new Date(pkt.timestamp).toLocaleTimeString();
+                            }
+
+                            const activeParams = config.parameters.filter(p => p.mode !== "ignore");
+                            const pressVal = findParamValue(pkt.values, ["Pressure_hPa", "Pressure_IMU", "pressure", "p"]);
+                            const alt = pressVal !== null ? -8000.0 * Math.log(Math.max(1, pressVal) / 1013.25) : null;
+
+                            return (
+                              <tr key={idx} style={{ 
+                                borderBottom: "1px solid rgba(255, 255, 255, 0.02)", 
+                                background: idx === 0 ? "rgba(6, 182, 212, 0.05)" : "transparent",
+                                color: idx === 0 ? "var(--accent-cyan)" : "inherit"
+                              }}>
+                                <td style={{ padding: "8px 10px", fontWeight: "700" }}>#{index}</td>
+                                <td style={{ padding: "8px 10px" }}>{timeStr}</td>
+                                {activeParams.map(p => {
+                                  const val = pkt.values[p.name];
+                                  return (
+                                    <td key={p.name} style={{ padding: "8px 10px" }}>
+                                      {val !== undefined && val !== null ? (p.dataType.startsWith("float") ? val.toFixed(2) : Math.round(val)) : "---"}
+                                    </td>
+                                  );
+                                })}
+                                {config.parameters.some(p => p.name.toLowerCase().includes("pressure")) && (
+                                  <td style={{ padding: "8px 10px" }}>{alt !== null ? alt.toFixed(1) : "---"}</td>
+                                )}
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* PROFILE TABLE VIEW */}
+            {activeTab === "profile_table" && (
+              <div className="mission-dashboard-grid animate-fade-in" style={{ gridTemplateColumns: "1fr", gap: "16px" }}>
+                <div className="col-12 glass-card-aerospace" style={{ display: "flex", flexDirection: "column", height: "550px" }}>
+                  <div className="aerospace-card-header">
+                    <span className="aerospace-card-title"><SlidersHorizontal size={16} /> STANDARD PRESSURE LEVELS METEOROLOGICAL PROFILE</span>
+                  </div>
+                  
+                  <div style={{ flex: 1, overflow: "auto", marginTop: "12px" }}>
+                    <table style={{ width: "100%", fontSize: "0.75rem", borderCollapse: "collapse", textAlign: "left" }}>
+                      <thead>
+                        <tr style={{ background: "rgba(255, 255, 255, 0.03)", borderBottom: "1px solid rgba(255,255,255,0.08)", position: "sticky", top: 0, zIndex: 1 }}>
+                          <th style={{ padding: "10px" }}>Pressure Level</th>
+                          <th style={{ padding: "10px" }}>Standard Altitude</th>
+                          <th style={{ padding: "10px" }}>Recorded Altitude</th>
+                          <th style={{ padding: "10px" }}>Dry Temp (°C)</th>
+                          <th style={{ padding: "10px" }}>Wet Temp (°C)</th>
+                          <th style={{ padding: "10px" }}>Dewpoint (°C)</th>
+                          <th style={{ padding: "10px" }}>Humidity (%)</th>
+                          <th style={{ padding: "10px" }}>Wind Vector</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          const stdLevels = [
+                            { p: 1000, h: 110 },
+                            { p: 925,  h: 800 },
+                            { p: 850,  h: 1500 },
+                            { p: 700,  h: 3000 },
+                            { p: 500,  h: 5600 },
+                            { p: 400,  h: 7200 },
+                            { p: 300,  h: 9200 },
+                            { p: 250,  h: 10400 },
+                            { p: 200,  h: 11800 },
+                            { p: 150,  h: 13600 },
+                            { p: 100,  h: 16200 },
+                            { p: 50,   h: 20600 },
+                            { p: 10,   h: 31000 }
+                          ];
+
+                          const history = fullFlightHistoryRef.current;
+
+                          return stdLevels.map((lvl) => {
+                            let bestPkt = null;
+                            let minDiff = Infinity;
+
+                            history.forEach((pkt) => {
+                               const pVal = findParamValue(pkt.values, ["Pressure_hPa", "Pressure_IMU", "pressure", "p"]);
+                               if (pVal !== undefined && pVal !== null) {
+                                 const diff = Math.abs(pVal - lvl.p);
+                                 if (diff < minDiff) {
+                                   minDiff = diff;
+                                   bestPkt = pkt;
+                                 }
+                               }
+                             });
+
+                             const isMatched = bestPkt && minDiff < 40;
+
+                             if (!isMatched) {
+                               return (
+                                 <tr key={lvl.p} style={{ borderBottom: "1px solid rgba(255, 255, 255, 0.02)" }}>
+                                   <td style={{ padding: "8px 10px", fontWeight: "700" }}>{lvl.p} hPa</td>
+                                   <td style={{ padding: "8px 10px", color: "var(--text-muted)" }}>~{lvl.h} m</td>
+                                   <td colSpan="6" style={{ padding: "8px 10px", color: "var(--text-muted)", fontStyle: "italic" }}>PENDING SOUNDING ASCENT...</td>
+                                 </tr>
+                               );
+                             }
+
+                             const pVal = findParamValue(bestPkt.values, ["Pressure_hPa", "Pressure_IMU", "pressure", "p"]) || 1013.25;
+                             const alt = -8000.0 * Math.log(Math.max(1, pVal) / 1013.25);
+                             const dry = findParamValue(bestPkt.values, ["Dry_Bulb_Temp", "DryTemp", "Temperature", "T"]);
+                             const wet = findParamValue(bestPkt.values, ["Wet_Bulb_Temp", "WetTemp", "Wet"]);
+                             const rh = findParamValue(bestPkt.values, ["Relative_Humidity", "rh", "humidity"]);
+                             const speed = findParamValue(bestPkt.values, ["Speed", "ws", "WindSpeed"]);
+                             const dir = findParamValue(bestPkt.values, ["Direction", "wd", "WindDir"]);
+
+                            let dew = "---";
+                            if (dry !== undefined && rh !== undefined) {
+                              const a = 17.27;
+                              const b = 237.7;
+                              const alpha = ((a * dry) / (b + dry)) + Math.log(rh / 100);
+                              dew = ((b * alpha) / (a - alpha)).toFixed(1);
+                            }
+
+                            return (
+                              <tr key={lvl.p} style={{ borderBottom: "1px solid rgba(255, 255, 255, 0.02)" }}>
+                                <td style={{ padding: "8px 10px", fontWeight: "700", color: "var(--accent-cyan)" }}>{lvl.p} hPa</td>
+                                <td style={{ padding: "8px 10px", color: "var(--text-muted)" }}>~{lvl.h} m</td>
+                                <td style={{ padding: "8px 10px", fontWeight: "700" }}>{alt.toFixed(0)} m</td>
+                                <td style={{ padding: "8px 10px", color: "var(--accent-red)" }}>{dry !== undefined ? `${dry.toFixed(1)}°C` : "---"}</td>
+                                <td style={{ padding: "8px 10px", color: "#3b82f6" }}>{wet !== undefined ? `${wet.toFixed(1)}°C` : "---"}</td>
+                                <td style={{ padding: "8px 10px", color: "#a78bfa" }}>{dew}°C</td>
+                                <td style={{ padding: "8px 10px" }}>{rh !== undefined ? `${rh.toFixed(1)}%` : "---"}</td>
+                                <td style={{ padding: "8px 10px" }}>{speed !== undefined ? `${speed.toFixed(1)} m/s @ ${dir?.toFixed(0)}°` : "---"}</td>
+                              </tr>
+                            );
+                          });
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ASCENT SUMMARY VIEW */}
+            {activeTab === "ascent_summary" && (
+              <div className="mission-dashboard-grid animate-fade-in" style={{ gridTemplateColumns: "repeat(3, 1fr)", gap: "16px" }}>
+                {(() => {
+                  const history = fullFlightHistoryRef.current;
+                  let maxAlt = 0;
+                  let durationStr = "00:00";
+                  let ascentRate = 0.0;
+                  let freezingLvl = "PENDING";
+                  let tropopauseLvl = "PENDING";
+                  let burstStatus = "STANDBY";
+                  let burstAlt = 0;
+
+                  if (history.length > 0) {
+                    const startSec = findParamValue(history[0].values, ["Time_Inst", "time", "t"]) || 0;
+                    const latestSec = findParamValue(history[history.length - 1].values, ["Time_Inst", "time", "t"]) || startSec;
+                    const diffSec = latestSec - startSec;
+                    const mins = Math.floor(diffSec / 60).toString().padStart(2, '0');
+                    const secs = (diffSec % 60).toString().padStart(2, '0');
+                    durationStr = `${mins}:${secs}`;
+
+                    let minTemp = Infinity;
+                    let tropoAlt = 0;
+                    let freezeAlt = 0;
+                    let foundFreeze = false;
+
+                    history.forEach((pkt) => {
+                      const pVal = findParamValue(pkt.values, ["Pressure_hPa", "Pressure_IMU", "pressure", "p"]) || 1013.25;
+                      const alt = -8000.0 * Math.log(Math.max(1, pVal) / 1013.25);
+                      const dry = findParamValue(pkt.values, ["Dry_Bulb_Temp", "DryTemp", "Temperature", "T"]);
+
+                      if (alt > maxAlt) maxAlt = alt;
+
+                      if (alt > 500 && dry !== undefined && dry !== null && dry < 0 && !foundFreeze) {
+                        freezeAlt = alt;
+                        foundFreeze = true;
+                      }
+
+                      if (alt > 8000 && dry !== undefined && dry !== null && dry < minTemp) {
+                        minTemp = dry;
+                        tropoAlt = alt;
+                      }
+                    });
+
+                    freezingLvl = foundFreeze ? `${freezeAlt.toFixed(0)} m` : "PENDING (NOT REACHED)";
+                    tropopauseLvl = tropoAlt > 0 ? `${tropoAlt.toFixed(0)} m (${minTemp.toFixed(1)}°C)` : "PENDING (NOT REACHED)";
+
+                    if (history.length > 10) {
+                      const latestPkt = history[history.length - 1];
+                      const prevPkt = history[history.length - 10];
+                      const latestPVal = findParamValue(latestPkt.values, ["Pressure_hPa", "Pressure_IMU", "pressure", "p"]) || 1013.25;
+                      const prevPVal = findParamValue(prevPkt.values, ["Pressure_hPa", "Pressure_IMU", "pressure", "p"]) || 1013.25;
+                      const latestAlt = -8000.0 * Math.log(Math.max(1, latestPVal) / 1013.25);
+                      const prevAlt = -8000.0 * Math.log(Math.max(1, prevPVal) / 1013.25);
+                      ascentRate = (latestAlt - prevAlt) / 10.0;
+                      if (ascentRate < -50) ascentRate = 0;
+                    }
+
+                    if (maxAlt > 5000) {
+                      const currentPVal = findParamValue(history[history.length - 1].values, ["Pressure_hPa", "Pressure_IMU", "pressure", "p"]) || 1013.25;
+                      const currentAlt = -8000.0 * Math.log(Math.max(1, currentPVal) / 1013.25);
+                      if (maxAlt - currentAlt > 200) {
+                        burstStatus = "BURST DETECTED";
+                        burstAlt = maxAlt;
+                      } else {
+                        burstStatus = "ACTIVE ASCENT";
+                      }
+                    } else if (status.isCapturing) {
+                      burstStatus = "LAUNCHED";
+                    }
+                  }
+
+                  return (
+                    <>
+                      <div className="col-4 glass-card-aerospace" style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <span style={{ fontSize: "0.65rem", color: "var(--text-secondary)", fontWeight: "600" }}>ASCENT STATE</span>
+                        <div style={{ fontSize: "1.6rem", fontWeight: "800", color: burstStatus === "BURST DETECTED" ? "var(--accent-red)" : "var(--accent-green)", fontFamily: "var(--font-mono)" }}>
+                          {burstStatus}
+                        </div>
+                        <span style={{ fontSize: "0.65rem", color: "var(--text-muted)" }}>
+                          {burstAlt > 0 ? `Burst occurred at ${burstAlt.toFixed(0)} meters` : "Balloon is rising normally"}
+                        </span>
+                      </div>
+
+                      <div className="col-4 glass-card-aerospace" style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <span style={{ fontSize: "0.65rem", color: "var(--text-secondary)", fontWeight: "600" }}>ASCENT VELOCITY (VERTICAL)</span>
+                        <div style={{ fontSize: "1.6rem", fontWeight: "800", color: "#fff", fontFamily: "var(--font-mono)" }}>
+                          {ascentRate.toFixed(2)} m/s
+                        </div>
+                        <span style={{ fontSize: "0.65rem", color: "var(--text-muted)" }}>Standard balloons rise at 4 - 6 m/s</span>
+                      </div>
+
+                      <div className="col-4 glass-card-aerospace" style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <span style={{ fontSize: "0.65rem", color: "var(--text-secondary)", fontWeight: "600" }}>MAX ALTITUDE</span>
+                        <div style={{ fontSize: "1.6rem", fontWeight: "800", color: "var(--accent-cyan)", fontFamily: "var(--font-mono)" }}>
+                          {maxAlt.toFixed(1)} m
+                        </div>
+                        <span style={{ fontSize: "0.65rem", color: "var(--text-muted)" }}>Current peak altitude reached</span>
+                      </div>
+
+                      <div className="col-6 glass-card-aerospace" style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <span style={{ fontSize: "0.65rem", color: "var(--text-secondary)", fontWeight: "600" }}>FREEZING HEIGHT (0°C ALTITUDE)</span>
+                        <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#a78bfa", fontFamily: "var(--font-mono)" }}>
+                          {freezingLvl}
+                        </div>
+                        <span style={{ fontSize: "0.65rem", color: "var(--text-muted)" }}>Height at which dry bulb temperature falls below 0.0°C</span>
+                      </div>
+
+                      <div className="col-6 glass-card-aerospace" style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <span style={{ fontSize: "0.65rem", color: "var(--text-secondary)", fontWeight: "600" }}>TROPOPAUSE BOUNDARY</span>
+                        <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "var(--accent-orange)", fontFamily: "var(--font-mono)" }}>
+                          {tropopauseLvl}
+                        </div>
+                        <span style={{ fontSize: "0.65rem", color: "var(--text-muted)" }}>Lapse rate inversion boundary (typically min temperature point)</span>
+                      </div>
+
+                      <div className="col-12 glass-card-aerospace" style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "10px" }}>
+                        <div className="aerospace-card-header">
+                          <span className="aerospace-card-title">FLIGHT SUMMARY METRICS</span>
+                        </div>
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "12px" }}>
+                          <div style={{ background: "rgba(255,255,255,0.01)", padding: "10px", borderRadius: "4px" }}>
+                            <div style={{ fontSize: "0.6rem", color: "var(--text-muted)" }}>ELAPSED TIME</div>
+                            <div style={{ fontSize: "1.1rem", fontWeight: "700", fontFamily: "var(--font-mono)", color: "#fff" }}>{durationStr}</div>
+                          </div>
+                          <div style={{ background: "rgba(255,255,255,0.01)", padding: "10px", borderRadius: "4px" }}>
+                            <div style={{ fontSize: "0.6rem", color: "var(--text-muted)" }}>PACKETS LOGGED</div>
+                            <div style={{ fontSize: "1.1rem", fontWeight: "700", fontFamily: "var(--font-mono)", color: "#fff" }}>{history.length}</div>
+                          </div>
+                          <div style={{ background: "rgba(255,255,255,0.01)", padding: "10px", borderRadius: "4px" }}>
+                            <div style={{ fontSize: "0.6rem", color: "var(--text-muted)" }}>CURRENT BEARING</div>
+                            <div style={{ fontSize: "1.1rem", fontWeight: "700", fontFamily: "var(--font-mono)", color: "#fff" }}>{history[history.length - 1] ? (findParamValue(history[history.length - 1].values, ["Direction", "WindDir", "wd", "dir"])?.toFixed(0) || "---") : "---"}°</div>
+                          </div>
+                          <div style={{ background: "rgba(255,255,255,0.01)", padding: "10px", borderRadius: "4px" }}>
+                            <div style={{ fontSize: "0.6rem", color: "var(--text-muted)" }}>CURRENT WIND</div>
+                            <div style={{ fontSize: "1.1rem", fontWeight: "700", fontFamily: "var(--font-mono)", color: "#fff" }}>{history[history.length - 1] ? (findParamValue(history[history.length - 1].values, ["Speed", "WindSpeed", "ws", "vel"])?.toFixed(1) || "---") : "---"} m/s</div>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+
+            {/* WEATHER MESSAGE VIEW */}
+            {activeTab === "weather_message" && (
+              <div className="mission-dashboard-grid animate-fade-in" style={{ gridTemplateColumns: "1fr", gap: "16px" }}>
+                <div className="col-12 glass-card-aerospace" style={{ display: "flex", flexDirection: "column", height: "550px" }}>
+                  <div className="aerospace-card-header" style={{ justifyContent: "space-between" }}>
+                    <span className="aerospace-card-title"><FileText size={16} /> DRDO TELEMETRY WEATHER MESSAGE DISPATCH</span>
+                    <button className="btn btn-primary" style={{ padding: "4px 12px", fontSize: "0.75rem" }} onClick={() => {
+                      const text = document.getElementById("weather_dispatch_box")?.value;
+                      if (text) {
+                        navigator.clipboard.writeText(text);
+                        addConsoleLog("Weather message copied to clipboard!", "success");
+                      }
+                    }}>
+                      COPY DISPATCH
+                    </button>
+                  </div>
+                  
+                  <div style={{ flex: 1, marginTop: "12px", display: "flex" }}>
+                    <textarea 
+                      id="weather_dispatch_box"
+                      readOnly
+                      style={{ 
+                        flex: 1, 
+                        background: "rgba(10, 14, 23, 0.75)", 
+                        border: "1px solid var(--border-color)", 
+                        borderRadius: "4px", 
+                        padding: "16px", 
+                        color: "var(--accent-green)", 
+                        fontFamily: "var(--font-mono)", 
+                        fontSize: "0.75rem", 
+                        lineHeight: "1.5",
+                        resize: "none"
+                      }}
+                      value={(() => {
+                        const history = fullFlightHistoryRef.current;
+                        if (history.length === 0) {
+                          return "NO TELEMETRY RECORDED. START INGESTION TO COMPILATE METEOROLOGICAL DISPATCH.";
+                        }
+                        
+                        let maxAlt = 0;
+                        let minTemp = Infinity;
+                        let tropoAlt = 0;
+                        let freezeAlt = 0;
+                        let foundFreeze = false;
+                        
+                        history.forEach((pkt) => {
+                          const pVal = findParamValue(pkt.values, ["Pressure_hPa", "Pressure_IMU", "pressure", "p"]) || 1013.25;
+                          const alt = -8000.0 * Math.log(Math.max(1, pVal) / 1013.25);
+                          const dry = findParamValue(pkt.values, ["Dry_Bulb_Temp", "DryTemp", "Temperature", "T"]);
+                          
+                          if (alt > maxAlt) maxAlt = alt;
+                          if (alt > 500 && dry !== undefined && dry !== null && dry < 0 && !foundFreeze) {
+                            freezeAlt = alt;
+                            foundFreeze = true;
+                          }
+                          if (alt > 8000 && dry !== undefined && dry !== null && dry < minTemp) {
+                            minTemp = dry;
+                            tropoAlt = alt;
+                          }
+                        });
+
+                        const stdLevels = [1000, 925, 850, 700, 500, 400, 300, 200, 100];
+                        let levelsText = "";
+                        
+                        stdLevels.forEach((lvl) => {
+                          let bestPkt = null;
+                          let minDiff = Infinity;
+                          history.forEach((pkt) => {
+                            const pVal = findParamValue(pkt.values, ["Pressure_hPa", "Pressure_IMU", "pressure", "p"]);
+                            if (pVal !== undefined && pVal !== null) {
+                              const diff = Math.abs(pVal - lvl);
+                              if (diff < minDiff) {
+                                minDiff = diff;
+                                bestPkt = pkt;
+                              }
+                            }
+                          });
+                          
+                          if (bestPkt && minDiff < 40) {
+                            const dry = findParamValue(bestPkt.values, ["Dry_Bulb_Temp", "DryTemp", "Temperature", "T"])?.toFixed(1) || "N/A";
+                            const rh = findParamValue(bestPkt.values, ["Relative_Humidity", "rh", "humidity"])?.toFixed(0) || "N/A";
+                            const speed = findParamValue(bestPkt.values, ["Speed", "ws", "WindSpeed"])?.toFixed(1) || "N/A";
+                            const dir = findParamValue(bestPkt.values, ["Direction", "wd", "WindDir"])?.toFixed(0) || "N/A";
+                            levelsText += `${lvl.toString().padEnd(4)} HPA : TEMP=${dry.padEnd(5)} RH=${rh.padEnd(3)}% WIND=${speed}m/s @ ${dir}°\n`;
+                          } else {
+                            levelsText += `${lvl.toString().padEnd(4)} HPA : [PENDING DATA]\n`;
+                          }
+                        });
+
+                        return `DRDO METEOROLOGICAL SOUNDING DISPATCH (TEMP/MET)
+==================================================
+STATION CODE       : UASS-01 (PXE GROUND STATION)
+COMPILED TIME      : ${new Date().toLocaleString()}
+sounding START     : ${new Date(history[0].timestamp).toLocaleTimeString()}
+sounding DURATION  : ${Math.floor((history[history.length-1].values["Time_Inst"] - history[0].values["Time_Inst"])/60)} min ${Math.floor((history[history.length-1].values["Time_Inst"] - history[0].values["Time_Inst"])%60)} sec
+BURST ALTITUDE     : ${maxAlt > 5000 ? `${maxAlt.toFixed(0)} meters` : "N/A (ACTIVE PROFILE)"}
+--------------------------------------------------
+STANDARD ISO-BARIC PRESSURE LEVELS PROFILE DATA:
+--------------------------------------------------
+${levelsText}--------------------------------------------------
+MET SIGNIFICANT ENVIRONMENT DATA:
+--------------------------------------------------
+FREEZING HEIGHT (0°C) : ${foundFreeze ? `${freezeAlt.toFixed(0)} meters` : "N/A"}
+TROPOPAUSE BOUNDARY   : ${tropoAlt > 0 ? `${tropoAlt.toFixed(0)} meters (T=${minTemp.toFixed(1)}°C)` : "N/A"}
+MAX ALTITUDE REACHED  : ${maxAlt.toFixed(0)} meters
+==================================================
+DISPATCH COMPILED BY UASS AUTOMATED METEOROLOGICAL ENGINE`;
+                      })()}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* RADAR TRACKING VIEW */}
+            {activeTab === "radar_tracking" && (
+              <div className="mission-dashboard-grid animate-fade-in" style={{ display: "flex", justifyContent: "center", alignItems: "center", minHeight: "680px" }}>
+                <div className="col-12 glass-card-aerospace" style={{ 
+                  display: "flex", 
+                  flexDirection: "column", 
+                  alignItems: "center", 
+                  padding: "30px", 
+                  maxWidth: "680px", 
+                  margin: "20px auto",
+                  background: "rgba(18, 24, 38, 0.4)",
+                  border: "1px solid var(--border-color)",
+                  borderRadius: "8px"
+                }}>
+                  <div className="aerospace-card-header" style={{ width: "100%", display: "flex", justifyContent: "center", borderBottom: "1px solid rgba(255,255,255,0.05)", paddingBottom: "12px", marginBottom: "20px" }}>
+                    <span className="aerospace-card-title" style={{ fontSize: "0.95rem", letterSpacing: "0.05em", color: "var(--accent-cyan)", display: "flex", alignItems: "center", gap: "8px" }}>
+                      <Compass size={18} /> BALLOON DRIFT RADAR TRACKING
+                    </span>
+                  </div>
+                  
+                  <div style={{ padding: "10px", background: "rgba(10, 14, 23, 0.75)", border: "1px solid rgba(6, 182, 212, 0.25)", borderRadius: "6px" }}>
+                    <RadarWidget latestPacket={latestPacket} size={500} />
+                  </div>
+                  
+                  <div style={{
+                    fontSize: "0.75rem",
+                    color: "var(--text-secondary)",
+                    textAlign: "center",
+                    marginTop: "20px",
+                    lineHeight: "1.5",
+                    maxWidth: "400px"
+                  }}>
+                    <strong style={{ color: "#fff", display: "block", marginBottom: "4px" }}>
+                      Drift path (GPS-derived) — origin → current position
+                    </strong>
+                    <span style={{ color: "var(--text-muted)", fontSize: "0.65rem" }}>
+                      Integrates live telemetry wind vectors (Speed & Direction) to compute horizontal displacement from the launch terminal location.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* REAL-TIME GRAPHS ANALYSIS VIEW */}
+            {activeTab === "realtime_analysis" && (
+              <div className="mission-dashboard-grid animate-fade-in" style={{ gridTemplateColumns: "240px 1fr", gap: "16px", minHeight: "680px" }}>
+                {/* Control Panel (Left) */}
+                <div className="glass-card-aerospace" style={{ display: "flex", flexDirection: "column", gap: "16px", padding: "16px" }}>
+                  <div className="aerospace-card-header">
+                    <span className="aerospace-card-title" style={{ fontSize: "0.8rem", color: "var(--accent-cyan)" }}><Sliders size={14} /> GRAPH CONTROLS</span>
+                  </div>
+
+                  {/* Chart Format Selector */}
+                  <div>
+                    <label style={{ fontSize: "0.7rem", color: "var(--text-secondary)", fontWeight: "600", textTransform: "uppercase", display: "block", marginBottom: "8px" }}>Graph Format</label>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                      {[
+                        { id: "line", label: "Line Chart", desc: "Smooth curves with point highlights" },
+                        { id: "area", label: "Area Chart", desc: "Fading color gradients below lines" },
+                        { id: "bar", label: "Bar Chart", desc: "Clustered columns for last values" },
+                        { id: "scatter", label: "Scatter Plot", desc: "Discrete telemetry data points" }
+                      ].map(t => (
+                        <button
+                          key={t.id}
+                          onClick={() => setChartType(t.id)}
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "flex-start",
+                            padding: "8px 12px",
+                            borderRadius: "4px",
+                            background: chartType === t.id ? "rgba(6, 182, 212, 0.08)" : "rgba(255, 255, 255, 0.02)",
+                            border: chartType === t.id ? "1px solid rgba(6, 182, 212, 0.3)" : "1px solid rgba(255, 255, 255, 0.05)",
+                            cursor: "pointer",
+                            textAlign: "left",
+                            width: "100%",
+                            transition: "all 0.2s ease"
+                          }}
+                        >
+                          <span style={{ fontSize: "0.75rem", fontWeight: "700", color: chartType === t.id ? "var(--accent-cyan)" : "#fff" }}>{t.label}</span>
+                          <span style={{ fontSize: "0.6rem", color: "var(--text-muted)", marginTop: "2px" }}>{t.desc}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Axis Mode Selector */}
+                  <div>
+                    <label style={{ fontSize: "0.7rem", color: "var(--text-secondary)", fontWeight: "600", textTransform: "uppercase", display: "block", marginBottom: "8px" }}>Y-Axis Scale Mode</label>
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <button
+                        onClick={() => setYAxisMode("normalized")}
+                        style={{
+                          flex: 1,
+                          padding: "6px",
+                          fontSize: "0.65rem",
+                          fontWeight: "700",
+                          borderRadius: "4px",
+                          background: yAxisMode === "normalized" ? "rgba(6, 182, 212, 0.08)" : "rgba(255,255,255,0.02)",
+                          border: yAxisMode === "normalized" ? "1px solid rgba(6, 182, 212, 0.3)" : "1px solid rgba(255,255,255,0.05)",
+                          color: yAxisMode === "normalized" ? "var(--accent-cyan)" : "var(--text-secondary)",
+                          cursor: "pointer"
+                        }}
+                      >
+                        Normalized %
+                      </button>
+                      <button
+                        onClick={() => setYAxisMode("shared")}
+                        style={{
+                          flex: 1,
+                          padding: "6px",
+                          fontSize: "0.65rem",
+                          fontWeight: "700",
+                          borderRadius: "4px",
+                          background: yAxisMode === "shared" ? "rgba(6, 182, 212, 0.08)" : "rgba(255,255,255,0.02)",
+                          border: yAxisMode === "shared" ? "1px solid rgba(6, 182, 212, 0.3)" : "1px solid rgba(255,255,255,0.05)",
+                          color: yAxisMode === "shared" ? "var(--accent-cyan)" : "var(--text-secondary)",
+                          cursor: "pointer"
+                        }}
+                      >
+                        Shared Range
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Historical Data Limit Selector */}
+                  <div>
+                    <label style={{ fontSize: "0.7rem", color: "var(--text-secondary)", fontWeight: "600", textTransform: "uppercase", display: "block", marginBottom: "8px" }}>X-Axis Limit</label>
+                    <select
+                      value={analysisDataLimit}
+                      onChange={(e) => setAnalysisDataLimit(parseInt(e.target.value))}
+                      style={{
+                        width: "100%",
+                        padding: "6px 8px",
+                        fontSize: "0.75rem",
+                        background: "rgba(10, 14, 23, 0.8)",
+                        border: "1px solid var(--border-color)",
+                        borderRadius: "4px",
+                        color: "#fff",
+                        cursor: "pointer"
+                      }}
+                    >
+                      <option value="15">Last 15 seconds</option>
+                      <option value="30">Last 30 seconds</option>
+                      <option value="50">Last 50 seconds</option>
+                      <option value="100">Last 100 seconds</option>
+                      <option value="200">Last 200 seconds</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Right Chart & Parameter Selection Grid */}
+                <div style={{ display: "flex", flexDirection: "column", gap: "16px", flex: 1, overflow: "hidden" }}>
+                  {/* Parameter Selection Cards */}
+                  <div className="glass-card-aerospace" style={{ padding: "12px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+                      <span style={{ fontSize: "0.7rem", color: "var(--text-secondary)", fontWeight: "700", textTransform: "uppercase" }}>SELECT PARAMETERS TO GRAPH</span>
+                      <div style={{ display: "flex", gap: "10px" }}>
+                        <button
+                          onClick={() => {
+                            const allOn = {};
+                            config.parameters.forEach(p => { if(p.mode !== "ignore") allOn[p.name] = true; });
+                            setSelectedAnalysisParams(allOn);
+                          }}
+                          style={{ background: "none", border: "none", color: "var(--accent-cyan)", fontSize: "0.65rem", fontWeight: "700", cursor: "pointer" }}
+                        >
+                          Select All
+                        </button>
+                        <button
+                          onClick={() => setSelectedAnalysisParams({})}
+                          style={{ background: "none", border: "none", color: "var(--accent-red)", fontSize: "0.65rem", fontWeight: "700", cursor: "pointer" }}
+                        >
+                          Clear All
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: "8px" }}>
+                      {config.parameters.filter(p => p.mode !== "ignore").map(p => {
+                        const isChecked = !!selectedAnalysisParams[p.name];
+                        const color = getParamColor(p.name);
+                        return (
+                          <label
+                            key={p.name}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "6px",
+                              padding: "6px 8px",
+                              borderRadius: "4px",
+                              background: isChecked ? `rgba(${color.rgb}, 0.08)` : "rgba(255,255,255,0.01)",
+                              border: isChecked ? `1px solid rgba(${color.rgb}, 0.3)` : "1px solid rgba(255,255,255,0.04)",
+                              cursor: "pointer",
+                              userSelect: "none"
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                setSelectedAnalysisParams(prev => ({
+                                  ...prev,
+                                  [p.name]: e.target.checked
+                                }));
+                              }}
+                              style={{ accentColor: color.hex, cursor: "pointer" }}
+                            />
+                            <span style={{ fontSize: "0.7rem", fontWeight: "600", color: isChecked ? "#fff" : "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {p.name.replaceAll("_", " ")}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Main Large Chart Canvas */}
+                  <div className="glass-card-aerospace" style={{ display: "flex", flexDirection: "column", height: "550px", flex: 1, padding: "16px" }}>
+                    <div className="aerospace-card-header" style={{ marginBottom: "12px" }}>
+                      <span className="aerospace-card-title"><Activity size={16} /> LARGE REAL-TIME METEOROLOGICAL PARAMETERS SCANNER</span>
+                    </div>
+
+                    <div style={{ flex: 1, padding: "10px", background: "rgba(10, 14, 23, 0.75)", border: "1px solid var(--border-color)", borderRadius: "4px", display: "flex", justifyContent: "center", alignItems: "center", position: "relative" }}>
+                      <canvas ref={analysisCanvasRef} style={{ width: "100%", height: "100%", display: "block" }} />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -4001,6 +5575,7 @@ export default function Home() {
                       className="btn btn-secondary"
                       onClick={() => {
                         dataHistoryRef.current = [];
+                        fullFlightHistoryRef.current = [];
                         setParamStats({});
                         setLatestPacket(null);
                         setStatus(prev => ({ ...prev, packetCount: 0 }));

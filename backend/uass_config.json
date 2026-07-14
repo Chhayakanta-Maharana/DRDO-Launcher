@@ -12,17 +12,25 @@
       "mode": "both"
     },
     {
-      "name": "Direction",
-      "dataType": "uint16",
-      "unit": "deg",
+      "name": "geopot",
+      "dataType": "float32",
+      "unit": "m",
       "scale": 1,
       "offset": 0,
       "mode": "both"
     },
     {
-      "name": "Speed",
+      "name": "mri",
       "dataType": "float32",
-      "unit": "m/s",
+      "unit": "",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
+      "name": "Pressure_hPa",
+      "dataType": "float32",
+      "unit": "hPa",
       "scale": 1,
       "offset": 0,
       "mode": "both"
@@ -44,6 +52,14 @@
       "mode": "both"
     },
     {
+      "name": "Speed",
+      "dataType": "float32",
+      "unit": "m/s",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
       "name": "Relative_Humidity",
       "dataType": "float32",
       "unit": "%",
@@ -52,33 +68,41 @@
       "mode": "both"
     },
     {
-      "name": "Pressure_IMU",
-      "dataType": "float32",
-      "unit": "hPa",
+      "name": "Direction",
+      "dataType": "uint16",
+      "unit": "deg",
       "scale": 1,
       "offset": 0,
       "mode": "both"
     },
     {
-      "name": "Pressure_hPa",
+      "name": "Speed_1",
       "dataType": "float32",
-      "unit": "hPa",
+      "unit": "m/s",
       "scale": 1,
       "offset": 0,
       "mode": "both"
     },
     {
-      "name": "Solar_Radiation",
-      "dataType": "float32",
-      "unit": "W/m²",
+      "name": "Direction_1",
+      "dataType": "uint16",
+      "unit": "deg",
       "scale": 1,
       "offset": 0,
       "mode": "both"
     },
     {
-      "name": "Rainfall",
+      "name": "long",
       "dataType": "float32",
-      "unit": "mm",
+      "unit": "deg",
+      "scale": 1,
+      "offset": 0,
+      "mode": "both"
+    },
+    {
+      "name": "lat",
+      "dataType": "float32",
+      "unit": "deg",
       "scale": 1,
       "offset": 0,
       "mode": "both"

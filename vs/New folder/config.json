@@ -1,0 +1,5 @@
+{
+    "source_path": "source.txt",
+    "excel_path": "data_entryblock.xlsx",
+    "note": "Change source_path to any filename you wish to watch (e.g. anythingname.txt)"
+}

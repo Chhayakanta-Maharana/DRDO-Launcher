@@ -1,0 +1,32 @@
+# Compiled executables and packages
+*.exe
+*.pkg
+*.dll
+*.so
+*.dylib
+*.msi
+
+# Python build and cache directories
+build/
+dist/
+__pycache__/
+*.py[cod]
+*$py.class
+*.spec
+
+# Logs and local config files
+logs/
+*.log
+app_log.txt
+backend/err.log
+
+# Node dependencies
+node_modules/
+
+# Editor/OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*~
+

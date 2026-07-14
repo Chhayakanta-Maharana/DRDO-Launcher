@@ -17,7 +17,6 @@ type Simulator struct {
 	direction   uint16
 	speed       float64
 	radiation   float64
-	rainfall    float64
 	randomSource *rand.Rand
 }
 
@@ -30,7 +29,6 @@ func NewSimulator() *Simulator {
 		direction:   180,
 		speed:       5.0,
 		radiation:   500.0,
-		rainfall:    0.0,
 		randomSource: rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 }
@@ -88,11 +86,6 @@ func (s *Simulator) NextPacket(cfg AppConfig) ([]byte, error) {
 		s.radiation = 1200
 	}
 
-	// Rainfall accumulates slowly if humidity is high
-	if s.humidity > 85.0 && s.randomSource.Float64() > 0.7 {
-		s.rainfall += s.randomSource.Float64() * 0.1
-	}
-
 	// Map parameter names to float values
 	valMap := map[string]float64{
 		"Time_Inst":         float64(s.timeInst),
@@ -104,7 +97,6 @@ func (s *Simulator) NextPacket(cfg AppConfig) ([]byte, error) {
 		"Pressure_IMU":      s.pressure + (s.randomSource.Float64()-0.5)*0.5, // IMU pressure with noise
 		"Pressure_hPa":      s.pressure,
 		"Solar_Radiation":   s.radiation,
-		"Rainfall":          s.rainfall,
 	}
 
 	// Start packing into binary

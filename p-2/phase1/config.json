@@ -1,0 +1,13 @@
+{
+  "source_path": "source.txt",
+  "excel_path": "data_entryblock.xlsx",
+  "sheet_name": "Sheet1",
+  "port": 3000,
+  "sensor_max_km": 10.0,
+  "debounce_seconds": 0.5,
+  "use_webview": true,
+  "poll_interval_seconds": 1.0,
+  "source_mode": "udp",
+  "network_host": "0.0.0.0",
+  "network_port": 65432
+}

@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visibility Sensor Dashboard</title>
+    <link rel="stylesheet" href="css/visual.css">
+    <script src="js/lib/three.min.js"></script>
+</head>
+<body>
+
+    <canvas id="webgl-canvas"></canvas>
+
+    <div class="app-container" id="app-container">
+
+        <button id="menu-toggle" aria-expanded="false" aria-label="Toggle menu" class="menu-toggle">
+            <span class="bar"></span>
+            <span class="bar"></span>
+            <span class="bar"></span>
+        </button>
+
+        <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+        <aside class="sidebar" id="sidebar">
+            <nav class="nav-menu">
+                <button class="nav-item" data-target="aws-view">AWS</button>
+                <button class="nav-item active" data-target="home-view">VS</button>
+                <button class="nav-item" data-target="uass-view">UASS</button>
+            </nav>
+        </aside>
+
+        <main class="content-container">
+            
+            <section id="home-view" class="view-panel active">
+                <div class="card visibility-card">
+                    
+                    <h2 class="dashboard-title">Visibility Sensor Dashboard</h2>
+                    
+                    <div class="current-visibility-container">
+                        <span class="current-visibility-label">Current Visibility</span>
+                        <span id="current-visibility" class="current-visibility-value">-- km</span>
+                    </div>
+
+                    <div class="dashboard-info-row">
+                        <div class="info-date">
+                            Date : <span id="date-display" class="interactive-date-span" title="Click to choose a date">-- ------- ----</span>
+                            <input type="date" id="date-picker" style="display: none;">
+                        </div>
+                        <div class="info-controls">
+                            <div class="refresh-control">
+                                <button class="refresh-btn" id="refresh-icon" title="Refresh now" aria-label="Refresh data now">↻</button>
+                                <span id="refresh-countdown" class="refresh-countdown">5</span>
+                                <select id="refresh-rate-select" class="refresh-select" title="Auto-refresh interval">
+                                    <option value="1000">1 sec</option>
+                                    <option value="2000">2 sec</option>
+                                    <option value="3000">3 sec</option>
+                                    <option value="5000" selected>5 sec</option>
+                                    <option value="60000">1 min</option>
+                                    <option value="600000">10 min</option>
+                                </select>
+                                <button class="pause-btn" id="pause-btn" title="Pause auto-refresh" aria-label="Pause auto-refresh">
+                                    <span class="pause-icon" id="pause-icon">⏸</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="info-time">
+                            Time : <span id="telemetry-clock">--:--:-- --</span>
+                        </div>
+                    </div>
+
+                    <hr class="info-divider">
+
+                    <div id="server-status" class="server-status-text">
+                        <span class="status-dot offline"></span> Offline
+                    </div>
+
+                    <div class="table-container">
+                        <table class="glowing-table">
+                            <thead>
+                                <tr>
+                                    <th class="col-param">Parameter</th>
+                                    <th class="col-min">Minimum (km)</th>
+                                    <th class="col-max">Maximum (km)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Past 10 Minutes</td>
+                                    <td id="min-10">—</td>
+                                    <td id="max-10">—</td>
+                                </tr>
+                                <tr>
+                                    <td>Current Hour</td>
+                                    <td id="min-60">—</td>
+                                    <td id="max-60">—</td>
+                                </tr>
+                                <tr>
+                                    <td>Today</td>
+                                    <td id="min-today">—</td>
+                                    <td id="max-today">—</td>
+                                </tr>
+                                <tr>
+                                    <td>Past 12 Hours</td>
+                                    <td id="min-12h">—</td>
+                                    <td id="max-12h">—</td>
+                                </tr>
+                                <tr>
+                                    <td>Past 24 Hours</td>
+                                    <td id="min-24h">—</td>
+                                    <td id="max-24h">—</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                </div>
+
+                <div class="card live-logger-card" style="margin-top: 1.5rem;">
+                    <h3 style="color: var(--accent-neon); margin-bottom: 1.2rem; text-shadow: 0 0 10px var(--accent-glow); text-transform: uppercase; font-size: 1.1rem; letter-spacing: 2px;">
+                        LIVE SOURCE DATA LOGGER
+                    </h3>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; align-items: center; margin-bottom: 1rem;">
+                        <div>
+                            <input type="text" id="manual-log-timestamp" placeholder="YYYY-MM-DD HH:MM:SS" style="width: 100%; padding: 0.7rem 0.8rem; border-radius: 6px; border: 1px solid var(--border-glass); background: rgba(10,15,30,0.9); color: var(--text-primary); outline: none; font-size: 0.95rem;">
+                        </div>
+                        <div>
+                            <input type="number" step="0.1" id="manual-log-value" placeholder="Visibility (km)" style="width: 100%; padding: 0.7rem 0.8rem; border-radius: 6px; border: 1px solid var(--border-glass); background: rgba(10,15,30,0.9); color: var(--text-primary); outline: none; font-size: 0.95rem;">
+                        </div>
+                        <div>
+                            <button id="add-manual-log-btn" style="width: 100%; padding: 0.7rem 0.8rem; border-radius: 6px; border: 1px solid var(--border-glass); background: rgba(0,240,255,0.12); color: var(--accent-neon); font-weight: bold; cursor: pointer; transition: background 0.2s, transform 0.1s; font-size: 0.95rem; letter-spacing: 1px;">
+                                Add Log
+                            </button>
+                        </div>
+                        <div style="text-align: right; font-size: 0.95rem; color: var(--text-muted);">
+                            <span class="status-dot online" style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #00f0ff; box-shadow: 0 0 8px #00f0ff; margin-right: 5px;"></span>
+                            Synced
+                        </div>
+                    </div>
+                    <div>
+                        <textarea id="raw-logs-terminal" readonly style="width: 100%; height: 180px; font-family: 'Courier New', monospace; font-size: 0.9rem; padding: 0.8rem; border-radius: 6px; border: 1px solid rgba(0,240,255,0.15); background: rgba(5,7,15,0.95); color: #00f0ff; resize: none; outline: none; box-shadow: inset 0 0 10px rgba(0,0,0,0.8);"></textarea>
+                    </div>
+                </div>
+
+                <div class="card charting-card" style="margin-top: 1.5rem;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.2rem;">
+                        <h3 style="color: var(--accent-neon); text-shadow: 0 0 10px var(--accent-glow); text-transform: uppercase; font-size: 1.1rem; letter-spacing: 2px; margin: 0;">
+                            CHARTING ANALYTICS
+                        </h3>
+                        <div style="display: flex; gap: 0.75rem;">
+                            <select id="chart-type-select" style="padding: 0.4rem 0.8rem; border-radius: 6px; border: 1px solid var(--border-glass); background: rgba(10,15,30,0.9); color: var(--text-primary); outline: none; font-size: 0.85rem; font-weight: bold;">
+                                <option value="standard">Standard (Time-Series)</option>
+                            </select>
+                            <select id="chart-style-select" style="padding: 0.4rem 0.8rem; border-radius: 6px; border: 1px solid var(--border-glass); background: rgba(10,15,30,0.9); color: var(--text-primary); outline: none; font-size: 0.85rem; font-weight: bold;">
+                                <option value="line">Line Chart</option>
+                            </select>
+                        </div>
+                    </div>
+                    
+                    <div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.2rem; font-size: 0.85rem; font-weight: bold; letter-spacing: 1px; color: var(--text-muted);">
+                        <span>RANGE:</span>
+                        <div style="display: flex; gap: 0.5rem;" id="chart-range-container">
+                            <button class="range-btn active" data-range="today">Today</button>
+                            <button class="range-btn" data-range="7d">7 Days</button>
+                            <button class="range-btn" data-range="30d">30 Days</button>
+                            <button class="range-btn" data-range="1y">1 Year</button>
+                            <button class="range-btn" data-range="all">All Data</button>
+                        </div>
+                    </div>
+
+                    <div style="position: relative; width: 100%; height: 280px; background: rgba(5,7,15,0.4); border: 1px solid rgba(255,255,255,0.05); border-radius: 8px; padding: 10px;">
+                        <canvas id="analytics-chart-canvas" style="width: 100%; height: 100%; display: block;"></canvas>
+                    </div>
+                </div>
+
+                <div class="card connection-settings-card" style="margin-top: 1.5rem;">
+                    <h3 style="color: var(--accent-neon); margin-bottom: 1.2rem; text-shadow: 0 0 10px var(--accent-glow); text-transform: uppercase; font-size: 1.1rem; letter-spacing: 2px;">
+                        Data Connection Settings
+                    </h3>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1.5rem; align-items: end;">
+                        <div>
+                            <label style="display: block; margin-bottom: 0.5rem; color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">DATA SOURCE MODE</label>
+                            <select id="source-mode-select" style="width: 100%; padding: 0.7rem 0.8rem; border-radius: 6px; border: 1px solid var(--border-glass); background: rgba(10,15,30,0.9); color: var(--text-primary); outline: none; font-size: 0.95rem;">
+                                <option value="file">Local File Watcher (source.txt)</option>
+                                <option value="tcp">LAN TCP Socket Server</option>
+                                <option value="udp">LAN UDP Socket Server</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display: block; margin-bottom: 0.5rem; color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">LISTEN PORT</label>
+                            <input type="number" id="network-port-input" value="65432" style="width: 100%; padding: 0.7rem 0.8rem; border-radius: 6px; border: 1px solid var(--border-glass); background: rgba(10,15,30,0.9); color: var(--text-primary); outline: none; font-size: 0.95rem;">
+                        </div>
+                        <div>
+                            <button id="apply-settings-btn" style="width: 100%; padding: 0.7rem 0.8rem; border-radius: 6px; border: 1px solid var(--border-glass); background: rgba(0,240,255,0.12); color: var(--accent-neon); font-weight: bold; cursor: pointer; transition: background 0.2s, transform 0.1s; font-size: 0.95rem; letter-spacing: 1px;">
+                                APPLY SETTINGS
+                            </button>
+                        </div>
+                    </div>
+                    <div style="margin-top: 1.2rem; display: flex; justify-content: space-between; align-items: center; font-size: 0.9rem; border-top: 1px solid var(--border-subtle); padding-top: 0.8rem;">
+                        <div style="color: var(--text-muted);">
+                            Connection Status: <span id="connection-status-text" style="color: var(--accent-neon); font-weight: bold; text-shadow: 0 0 8px var(--accent-glow);">Checking...</span>
+                        </div>
+                        <div style="color: var(--text-muted);">
+                            Last Packet: <span id="last-received-text" style="color: var(--text-secondary); font-weight: bold;">None</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="aws-view" class="view-panel">
+                <div class="card">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
+                        <h2 class="dashboard-title" style="margin: 0;">Automatic Weather Station (AWS) Dashboard</h2>
+                        <button id="launch-aws-btn" class="settings-btn" style="padding: 0.6rem 1.2rem; background: rgba(0,240,255,0.1); border: 1px solid #00f0ff; color: #00f0ff; font-weight: bold; border-radius: 4px; cursor: pointer; text-shadow: 0 0 8px rgba(0,240,255,0.5); box-shadow: 0 0 10px rgba(0,240,255,0.1); transition: all 0.3s ease;">
+                            Launch Desktop GUI
+                        </button>
+                    </div>
+                    
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.5rem; margin-bottom: 1.5rem;">
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">WIND DIRECTION</div>
+                            <div id="aws-val-direction" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- deg</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">WIND SPEED</div>
+                            <div id="aws-val-speed" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- m/s</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">DRY BULB TEMP</div>
+                            <div id="aws-val-dry-temp" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- °C</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">WET BULB TEMP</div>
+                            <div id="aws-val-wet-temp" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- °C</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">RELATIVE HUMIDITY</div>
+                            <div id="aws-val-rh" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- %</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">BAROMETRIC PRESSURE</div>
+                            <div id="aws-val-pressure" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- hPa</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">SOLAR RADIATION</div>
+                            <div id="aws-val-solar" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- W/m²</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">RAINFALL</div>
+                            <div id="aws-val-rainfall" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- mm</div>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.9rem; border-top: 1px solid var(--border-subtle); padding-top: 0.8rem;">
+                        <div style="color: var(--text-muted);">
+                            Telemetry Status: <span id="aws-connection-status" style="color: var(--accent-neon); font-weight: bold; text-shadow: 0 0 8px var(--accent-glow);">Active</span>
+                        </div>
+                        <div style="color: var(--text-muted);">
+                            Last Packet: <span id="aws-last-received" style="color: var(--text-secondary); font-weight: bold;">None</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="uass-view" class="view-panel">
+                <div class="card">
+                    <h2 class="dashboard-title" style="margin-bottom: 1.5rem;">Upper Air Sounding System (UASS) Dashboard</h2>
+                    
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.5rem; margin-bottom: 1.5rem;">
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">GPS COORDINATES</div>
+                            <div id="uass-val-gps" style="font-size: 1.35rem; color: #00f0ff; font-weight: bold; margin-top: 0.8rem; text-shadow: 0 0 8px rgba(0,240,255,0.5); font-family: monospace; line-height: 1.4;">LAT: --<br>LON: --</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">GEOPOTENTIAL ALTITUDE</div>
+                            <div id="uass-val-geopot" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- m</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">BAROMETRIC PRESSURE</div>
+                            <div id="uass-val-pressure" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- hPa</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">DRY BULB TEMP</div>
+                            <div id="uass-val-dry-temp" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- °C</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">WET BULB TEMP</div>
+                            <div id="uass-val-wet-temp" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- °C</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">RELATIVE HUMIDITY</div>
+                            <div id="uass-val-rh" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- %</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">WIND SPEED (W1/W2)</div>
+                            <div id="uass-val-speed" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- / -- m/s</div>
+                        </div>
+                        <div class="card" style="margin: 0; background: rgba(5,7,15,0.6); border: 1px solid rgba(0,240,255,0.15); box-shadow: 0 0 10px rgba(0,240,255,0.05);">
+                            <div style="color: var(--text-muted); font-size: 0.85rem; font-weight: bold; letter-spacing: 1px;">WIND DIRECTION (W1/W2)</div>
+                            <div id="uass-val-direction" style="font-size: 2.2rem; color: #00f0ff; font-weight: bold; margin-top: 0.5rem; text-shadow: 0 0 8px rgba(0,240,255,0.5);">-- / -- deg</div>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.9rem; border-top: 1px solid var(--border-subtle); padding-top: 0.8rem;">
+                        <div style="color: var(--text-muted);">
+                            Telemetry Status: <span id="uass-connection-status" style="color: var(--accent-neon); font-weight: bold; text-shadow: 0 0 8px var(--accent-glow);">Active</span>
+                        </div>
+                        <div style="color: var(--text-muted);">
+                            Last Packet: <span id="uass-last-received" style="color: var(--text-secondary); font-weight: bold;">None</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <script src="/config.js"></script>
+    <script src="js/lib/xlsx.full.min.js"></script>
+    <script src="js/visual.js"></script>
+</body>
+</html>

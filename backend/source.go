@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -191,8 +193,28 @@ func (t *TCPSource) Start(ctx context.Context, dataChan chan<- []byte, errChan c
 
 func (t *TCPSource) handleConnection(ctx context.Context, conn net.Conn, frameSize int, dataChan chan<- []byte, errChan chan<- error) {
 	defer conn.Close()
-	buf := make([]byte, frameSize)
 
+	reader := bufio.NewReader(conn)
+
+	// Peek at the first 4 bytes to check if it matches ASCII hex representation "AA55" or "aa55"
+	peekBuf, err := reader.Peek(4)
+	if err != nil {
+		t.readBinaryStream(ctx, conn, reader, frameSize, dataChan, errChan)
+		return
+	}
+
+	isASCIIHex := (peekBuf[0] == 0x41 && peekBuf[1] == 0x41 && peekBuf[2] == 0x35 && peekBuf[3] == 0x35) ||
+		(peekBuf[0] == 0x61 && peekBuf[1] == 0x61 && peekBuf[2] == 0x35 && peekBuf[3] == 0x35)
+
+	if isASCIIHex {
+		t.readASCIIHexStream(ctx, reader, frameSize, dataChan, errChan)
+	} else {
+		t.readBinaryStream(ctx, conn, reader, frameSize, dataChan, errChan)
+	}
+}
+
+func (t *TCPSource) readBinaryStream(ctx context.Context, conn net.Conn, reader *bufio.Reader, frameSize int, dataChan chan<- []byte, errChan chan<- error) {
+	buf := make([]byte, frameSize)
 	for {
 		select {
 		case <-ctx.Done():
@@ -200,24 +222,65 @@ func (t *TCPSource) handleConnection(ctx context.Context, conn net.Conn, frameSi
 		case <-t.stopChan:
 			return
 		default:
-			// Set connection read deadline to avoid blocking forever
 			conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-			_, err := io.ReadFull(conn, buf)
+			_, err := io.ReadFull(reader, buf)
 			if err != nil {
-				if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
-					continue // timeout, try reading again
-				}
 				if err == io.EOF {
-					return // connection closed
+					return
 				}
-				errChan <- fmt.Errorf("TCP connection read error: %v", err)
+				errChan <- fmt.Errorf("TCP binary read error: %v", err)
 				return
 			}
 
-			// copy buffer
 			packet := make([]byte, frameSize)
 			copy(packet, buf)
 
+			select {
+			case dataChan <- packet:
+			default:
+			}
+		}
+	}
+}
+
+func (t *TCPSource) readASCIIHexStream(ctx context.Context, reader *bufio.Reader, frameSize int, dataChan chan<- []byte, errChan chan<- error) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.stopChan:
+			return
+		default:
+			lineBytes, err := reader.ReadBytes('\n')
+			if err != nil {
+				if err == io.EOF {
+					if len(lineBytes) > 0 {
+						t.processHexLine(lineBytes, frameSize, dataChan)
+					}
+					return
+				}
+				errChan <- fmt.Errorf("TCP ASCII read error: %v", err)
+				return
+			}
+			t.processHexLine(lineBytes, frameSize, dataChan)
+		}
+	}
+}
+
+func (t *TCPSource) processHexLine(lineBytes []byte, frameSize int, dataChan chan<- []byte) {
+	lineStr := string(lineBytes)
+	cleaned := ""
+	for _, char := range lineStr {
+		if (char >= '0' && char <= '9') || (char >= 'A' && char <= 'F') || (char >= 'a' && char <= 'f') {
+			cleaned += string(char)
+		}
+	}
+
+	decoded, err := hex.DecodeString(cleaned)
+	if err == nil && len(decoded) >= frameSize {
+		for i := 0; i+frameSize <= len(decoded); i += frameSize {
+			packet := make([]byte, frameSize)
+			copy(packet, decoded[i:i+frameSize])
 			select {
 			case dataChan <- packet:
 			default:
@@ -293,9 +356,31 @@ func (u *UDPSource) Start(ctx context.Context, dataChan chan<- []byte, errChan c
 					}
 				}
 
+				// Create dynamic data slice for the current packet
+				data := make([]byte, n)
+				copy(data, buf[:n])
+
+				// Auto-decode ASCII Hex text representing binary bytes
+				// Check if starting bytes match "AA55" or "aa55" in ASCII representation
+				if n >= 4 && ((data[0] == 0x41 && data[1] == 0x41 && data[2] == 0x35 && data[3] == 0x35) || 
+				              (data[0] == 0x61 && data[1] == 0x61 && data[2] == 0x35 && data[3] == 0x35)) {
+					decoded, err := hex.DecodeString(string(data))
+					if err == nil {
+						data = decoded
+						n = len(data)
+					}
+				} else if n == 2*frameSize {
+					// Fallback if size matches double frame size, attempt direct hex decode
+					decoded, err := hex.DecodeString(string(data))
+					if err == nil {
+						data = decoded
+						n = len(data)
+					}
+				}
+
 				for i := 0; i+frameSize <= n; i += frameSize {
 					packet := make([]byte, frameSize)
-					copy(packet, buf[i:i+frameSize])
+					copy(packet, data[i:i+frameSize])
 					select {
 					case dataChan <- packet:
 					default:

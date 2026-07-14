@@ -86,6 +86,15 @@ body {
   background: var(--accent-cyan);
 }
 
+/* Hide scrollbar utility class */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;  /* IE and Edge */
+  scrollbar-width: none;  /* Firefox */
+}
+
 /* Typography elements */
 h1, h2, h3, h4, h5, h6 {
   font-weight: 600;

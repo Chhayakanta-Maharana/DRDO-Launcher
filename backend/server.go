@@ -50,13 +50,17 @@ type Server struct {
 	csvWriter *csv.Writer
 	csvPath   string
 	csvMu     sync.Mutex
+
+	// Desktop static serving
+	staticDir string
 }
 
-func NewServer(cm *ConfigManager) *Server {
+func NewServer(cm *ConfigManager, staticDir string) *Server {
 	return &Server{
 		configMgr: cm,
 		clients:   make(map[*websocket.Conn]bool),
 		broadcast: make(chan DecodedPacket, 100),
+		staticDir: staticDir,
 	}
 }
 
@@ -110,6 +114,20 @@ func (s *Server) StartTelemetry(cfg AppConfig) error {
 			case <-ctx.Done():
 				return
 			case rawData := <-dataChan:
+				// If length doesn't match, attempt to reload config from disk
+				expectedSize := CalculateFrameSize(cfg)
+				if len(rawData) != expectedSize {
+					if err := s.configMgr.Load(); err == nil {
+						reloadedCfg := s.configMgr.GetConfig()
+						newExpectedSize := CalculateFrameSize(reloadedCfg)
+						if len(rawData) == newExpectedSize {
+							cfg = reloadedCfg
+							s.broadcastConfig(cfg)
+							log.Printf("[Server] Dynamic Config Reload: Detected packet size %d match. Configuration updated.", len(rawData))
+						}
+					}
+				}
+
 				packet, err := ParsePacket(rawData, cfg)
 				packet.Timestamp = time.Now().UnixNano() / int64(time.Millisecond)
 				
@@ -295,6 +313,23 @@ func (s *Server) broadcastStatus() {
 	}
 }
 
+func (s *Server) broadcastConfig(cfg AppConfig) {
+	s.clientsMu.Lock()
+	defer s.clientsMu.Unlock()
+
+	msg, err := json.Marshal(map[string]interface{}{
+		"type":    "config",
+		"payload": cfg,
+	})
+	if err != nil {
+		return
+	}
+
+	for client := range s.clients {
+		client.WriteMessage(websocket.TextMessage, msg)
+	}
+}
+
 // HTTP API Handlers
 func (s *Server) SetupRoutes() {
 	http.HandleFunc("/api/config", s.handleConfig)
@@ -327,6 +362,33 @@ func (s *Server) SetupRoutes() {
 		w.Header().Set("Content-Type", "text/csv")
 		http.ServeFile(w, r, path)
 	})
+
+	// Serve static frontend files if staticDir is configured
+	if s.staticDir != "" {
+		log.Printf("Serving static frontend files from: %s", s.staticDir)
+		
+		// Create a file server for static files
+		fileServer := http.FileServer(http.Dir(s.staticDir))
+		
+		// Fallback handler to support index.html and SPA if needed, 
+		// but since we only have index.html, we can just check if file exists, 
+		// otherwise serve index.html, or simply use a custom handler.
+		http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			// Resolve the path relative to staticDir
+			path := filepath.Join(s.staticDir, r.URL.Path)
+			
+			// Check if file exists and is not a directory
+			info, err := os.Stat(path)
+			if err != nil || info.IsDir() {
+				// Fallback to index.html for root or missing routes
+				http.ServeFile(w, r, filepath.Join(s.staticDir, "index.html"))
+				return
+			}
+			
+			// Otherwise serve the file
+			fileServer.ServeHTTP(w, r)
+		})
+	}
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -373,6 +435,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 				s.sourceMu.Unlock()
 			}
 		}
+
+		// Broadcast new configuration layout to all connected UI clients
+		s.broadcastConfig(cfg)
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "success"})
