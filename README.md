@@ -1,6 +1,6 @@
-# DRDO Upper Air Sounding System Ground Station Terminal
+# DRDO Upper Air Sounding System Ground Station Suite
 
-A high-performance, real-time telemetry decoding, plotting, and frame configuration suite designed for weather balloon sounding systems. This system is built with a decoupled architecture featuring a **Go-based telemetry engine** backend and a **Next.js interactive dashboard** frontend.
+A high-performance, secure, and real-time telemetry decoding, plotting, and ground station suite designed for weather balloon sounding systems. This repository integrates multiple subsystem terminals under a unified architecture featuring RC4-secured UDP transmission and a centralised GUI launcher.
 
 ---
 
@@ -8,95 +8,108 @@ A high-performance, real-time telemetry decoding, plotting, and frame configurat
 
 ```mermaid
 graph TD
-    subgraph Sounding Hardware
-        A[Weather Balloon Sensors] -->|Binary Frames| B[Transmitter]
+    subgraph Transmission / Simulation
+        LDS[LAN Data Sender GUI / CLI] -->|RC4 Encrypted Binary| UDP9000[UDP Port 9000]
     end
 
-    subgraph Ground Station
-        B -->|Serial / Network / File / Sim| C[Go Telemetry Backend]
-        C -->|JSON API & WebSockets| D[Next.js Interactive Dashboard]
+    subgraph DRDO Unified Station Launcher
+        UDP9000 -->|Ingestion & Decryption| LCH[Unified Launcher & Decoder]
+        LCH -->|AWS Payload| AWS_PORT[UDP Port 5000]
+        LCH -->|VS Payload| VS_PORT[UDP Port 65432]
+        LCH -->|UASS Payload| UASS_PORT[UDP Port 8080]
     end
 
-    subgraph Backend Pipeline
-        C1[Telemetry Ingestion] --> C2[Binary Unpacker / Parser]
-        C2 --> C3[Real-time Websocket Broadcaster]
-        C2 --> C4[Dynamic CSV Log Rotator]
+    subgraph Sub-Systems / Terminals
+        AWS_PORT --> AWS[AWS Station Terminal]
+        VS_PORT --> VS[Visibility Sensor Terminal]
+        UASS_PORT --> UASS[UASS Ground Station]
     end
 ```
 
-### 1. Telemetry Processing Engine (Go Backend)
-- **Modular Data Sources:** Support for high-fidelity `SimulatorSource` (simulates realistic barometric expansion, atmospheric temperature drops, and solar radiation fluctuations), `TCPSource` (network telemetry streams), `SerialSource` (connects directly to hardware COM ports), and `FileSource` (log replays).
-- **Dynamic Binary Unpacking:** A flexible parsing engine that reads parameters, data types (`uint8` through `float64`), byte ordering (Little/Big Endian), and scale/offset values from a central configuration schema.
-- **Data Integrity & Verification:** Supports configurable verification headers (Sync Words) and checksum algorithms (Checksum8, CRC16, CRC32).
-- **Auto-rotating CSV Logging:** Dynamically rotates CSV column headers when the frame schema is modified mid-stream, ensuring telemetry data logs are always structurally correct.
+### 1. Ingestion, Decryption & Routing (`DRDO_Launcher.py`)
+- **Combined Ingestion Engine:** Listens on UDP port `9000` to receive unified telemetry packets transmitted over the local network (LAN).
+- **RC4 Decryption:** Secures network streams using an RC4 algorithm keyed with `DRDO_SECRET_KEY_2026_RC4`.
+- **Demultiplexing & Dispatch:** Automatically unpacks compound binary frames, isolates component telemetry (AWS, UASS, and Visibility Sensor payloads), and forwards them to their respective local UDP ports.
+- **Process Manager:** Launches and monitors the lifecycles of all three underlying sub-system executable terminals (`aws_stationf1 (1).exe`, `UASS_Ground_Station.exe`, `VisibilitySensorApp.exe`).
 
-### 2. Live Dashboard & Terminal Terminal (Next.js Frontend)
-- **High-Performance Plotting:** Custom HTML5 Canvas real-time multi-line line chart with auto-scaling Y-axis, frame pausing, and glowing telemetry dot overlays.
-- **Dynamic Frame Configurator:** Interactive table editor to visually reorder, add, or delete packet fields, customize scale and offset calculations, change Endianness, and adjust sync headers.
-- **Binary Inspector & Hover Highlighter:** Color-coded packet parser that highlights individual bytes in the raw hex payload on parameter hover, showcasing exactly which bytes represent which telemetry metrics.
-- **Debug Hex Injector:** Interactive debug utility to manually inject raw hex strings into the parsing pipeline.
+### 2. LAN Telemetry Transmitter (`lan_data_sender_gui.py`)
+- **Dynamic Simulator:** Standardised GUI transmitter that reads data logs (e.g. telemetry, weather profiles) and packs them into compound binary packets matching the expected frame layout.
+- **RC4 Encrypter:** Encrypts outgoing packets on the fly before transmitting them over the LAN to the launcher.
+
+### 3. Integrated Sub-Stations
+- **AWS Station Terminal:** Decodes and logs automated weather station parameters.
+- **Visibility Sensor Terminal:** Real-time visibility calculation and visualization.
+- **UASS Ground Station:** Features a Go-based telemetry engine backend and an interactive Next.js web application (or local WebView2 desktop client wrapper) for atmospheric profile analysis, live canvas plotting, parameter mapping, and raw binary inspection.
 
 ---
 
-## 🛠️ Installation & Setup
+## 🛠️ Sub-System Setup & Execution
 
 ### Prerequisites
+- **Python** (version 3.8+)
 - **Go** (version 1.20+)
 - **Node.js** (version 18+)
+- **Microsoft Edge WebView2 Runtime** (for running the UASS local desktop client)
+
+### Running the Unified Suite
+
+#### 1. Start the Unified Launcher
+Launch the centralised control terminal:
+```bash
+python DRDO_Launcher.py
+```
+This GUI will display real-time diagnostic counts, listen for incoming UDP telemetry streams, and allow you to spawn/manage the individual sub-system applications.
+
+#### 2. Start the LAN Telemetry Sender
+To simulate and transmit telemetry:
+```bash
+python lan_data_sender_gui.py
+```
+Specify the target IP and port (`9000`), select your telemetry source files, and click **Start Transmission** to send RC4-encrypted packets to the launcher.
 
 ---
 
-### Step 1: Start the Go Backend
-1. Open a terminal and navigate to the `backend/` directory:
-   ```bash
-   cd backend
-   ```
-2. Build and run the server:
-   ```bash
-   go run .
-   ```
-   *The backend will boot up, loading settings from `config.json` and listening on port **`5000`**.*
+## 💻 Manual Execution of Individual Components
+
+If running or developing components standalone without the unified launcher:
+
+### 1. Go Backend (UASS Engine)
+Navigate to the `backend/` directory:
+```bash
+cd backend
+go run .
+```
+*The backend loads configuration settings from `config.json` / `uass_config.json` and listens on port `5000`.*
+
+### 2. Next.js Web Frontend
+Navigate to the `frontend/` directory:
+```bash
+cd frontend
+npm install
+npm run dev
+```
+*Visit `http://localhost:3000` to interact with the web dashboard.*
+
+### 3. WebView2 Desktop Wrapper
+To launch the frontend wrapped in a native lightweight desktop frame:
+```bash
+cd desktop
+python app.py
+```
 
 ---
 
-### Step 2: Start the Next.js Frontend
-1. Open a second terminal and navigate to the `frontend/` directory:
-   ```bash
-   cd frontend
-   ```
-2. Install frontend dependencies:
-   ```bash
-   npm install
-   ```
-3. Run the development server:
-   ```bash
-   npm run dev
-   ```
-4. Open your browser and navigate to **`http://localhost:3000`** to view the ground station dashboard.
+## 🔒 Security Specifications
+- **Encryption Algorithm:** RC4 Stream Cipher
+- **Pre-Shared Key:** `DRDO_SECURE_KEY_2026_RC4` (in bytes)
+- **Combined Sync Header:** `\xaa\xaa\x55\x55` (4 bytes)
+- **Routing Configuration:**
+  - Inbound UDP Server: Port `9000`
+  - Outbound AWS Stream: Port `5000`
+  - Outbound Visibility Sensor Stream: Port `65432`
+  - Outbound UASS Stream: Port `8080`
 
 ---
 
-## 💻 Feature Guides
-
-### 1. Ingestion Control
-- Use the **Source Link** sidebar on the Dashboard page to switch between data inputs:
-  - **Simulator:** Runs a realistic 1Hz atmospheric weather balloon simulation.
-  - **Serial:** Captures active telemetry from microcontrollers over physical or virtual COM ports.
-  - **TCP Socket:** Ingests network packet streams over customizable host/port endpoints.
-  - **Binary File:** Replays raw telemetry files at a rate-limited speed.
-- Click **Start Stream** to start capture and begin logging raw packets to a dynamically generated file in `backend/logs/telemetry_YYYYMMDD_HHMMSS.csv`.
-
-### 2. Live Parameter & Canvas Plotting
-- The **Telemetry Parameters** panel lists decoded variables alongside live scaling. Values flash green upon successful parsing.
-- Select parameters in the **Plot Parameter Selectors** grid to overlay them on the canvas chart. Use the **Pause Graph** button to freeze rendering for manual inspection.
-
-### 3. Dynamic Frame Config Editor
-- Open the **Frame Config Editor** tab to modify the packet layout:
-  - Change the **Sync Header** word (e.g. `AA55`), the **Byte Endianness**, or the **Verification Checksum**.
-  - Reorder parameters using the **Up/Down** buttons, adjust data scales/offsets, or add custom fields.
-  - Click **Apply & Save** to persist configuration changes. The backend parser and CSV logger will automatically rebuild and reload.
-
-### 4. Raw Byte Inspector
-- Open the **Binary Packet Inspector** tab.
-- Hover over parameters in the **Byte Range Parser** sidebar to highlight their corresponding byte ranges in the active hex grid.
-- Manually test custom hex payloads by pasting a hex sequence into the **Hex Packets Injector** and clicking **Inject Frame**.
+## ⚠️ Repository Exclusion Rules
+Large compiled files (`.exe`, `.pkg`), PyInstaller intermediate outputs (`build/`, `dist/`), compiled python cache directories (`__pycache__/`), and logs (`logs/`, `*.log`) are ignored by the root [\.gitignore](file:///c:/Users/chhay/OneDrive/Documents/DRDO%20Project/.gitignore) to maintain a clean codebase repository and prevent Git push limits from being exceeded.
